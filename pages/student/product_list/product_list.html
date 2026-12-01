@@ -91,6 +91,12 @@
             </svg>
             <span>{{ product.store_name }}</span>
           </span>
+          {% if product.coordinates %}
+        <span class="distance"
+              data-latitude="{{ product.coordinates[0] }}"
+              data-longitude="{{ product.coordinates[1] }}"
+              hidden></span>
+        {% endif %}
         </div>
       </div>
 
@@ -128,4 +134,8 @@
 
 </section>
 
+{% endblock %}
+
+{% block js %}
+<script src="{{ url_for('static', filename='student/product_list/product_list.js') }}"></script>
 {% endblock %}

@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import requests
 from datetime import datetime, timedelta
 
 from flask import Flask, render_template, redirect, url_for, request, flash, jsonify, session, abort
@@ -10,6 +11,10 @@ from database import DBhandler
 from werkzeug.utils import secure_filename
 from pathlib import Path
 from uuid import uuid4
+from functools import lru_cache
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 app = Flask(__name__, template_folder="pages", static_folder="pages", static_url_path="/pages")
 app.config.update(
@@ -135,6 +140,21 @@ def check_id():
 
 ITEMS_PER_PAGE = 4
 
+@lru_cache(maxsize=256)
+def geocode_store_address(address, api_key):
+    response = requests.get(
+        "https://dapi.kakao.com/v2/local/search/address.json",
+        params={"query": address},
+        headers={"Authorization": f"KakaoAK {api_key}"},
+        timeout=2,
+    )
+    response.raise_for_status()
+
+    matches = response.json()["documents"]
+    if matches:
+        return float(matches[0]["y"]), float(matches[0]["x"])
+    return None
+
 
 @app.route("/products")
 def product_list():
@@ -153,13 +173,26 @@ def product_list():
     start = (page - 1) * ITEMS_PER_PAGE
     page_items = items[start:start + ITEMS_PER_PAGE]
 
-    store_names = {}
+    stores = {}
+    api_key = os.environ.get("KAKAO_REST_API_KEY")
     products = []
+
     for name, info in page_items:
         seller_id = info.get("seller_id", "")
-        if seller_id not in store_names:
-            seller = DB.get_user(seller_id) or {}
-            store_names[seller_id] = seller.get("store_name", seller_id)
+        if seller_id not in stores:
+            seller = (DB.get_user(seller_id) or {}) if seller_id else {}
+            address = (seller.get("store_address") or "").strip()
+            coordinates = None
+
+            if address and api_key:
+                try:
+                    coordinates = geocode_store_address(address, api_key)
+                except (requests.RequestException, KeyError, ValueError, TypeError):
+                    app.logger.warning("가게 주소를 좌표로 변환하지 못했습니다.")
+
+            stores[seller_id] = (seller.get("store_name") or seller_id, coordinates)
+
+        store_name, coordinates = stores[seller_id]
         price = info.get("price", 0)
         rate = info.get("discount_rate", 0)
         products.append({
@@ -169,7 +202,8 @@ def product_list():
             "category": info.get("category"),
             "discount_rate": rate,
             "price": price * (100 - rate) // 100,
-            "store_name": store_names[seller_id],
+            "store_name": store_name,
+            "coordinates": coordinates,
         })
 
     return render_template("student/product_list/product_list.html",
