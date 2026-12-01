@@ -55,6 +55,21 @@ class DBhandler:
         """Read one review without changing the stored schema."""
         return self.db.child("review").child(review_id).get().val()
 
+    def insert_reservation(self, reservation_info):
+        """reservation 노드 아래에 push()로 저장하고 자동 생성된 키를 돌려줌"""
+        return self.db.child("reservation").push(reservation_info)["name"]
+
+    def get_reservation(self, reservation_id):
+        """예약 하나 조회. 없으면 None"""
+        return self.db.child("reservation").child(reservation_id).get().val()
+
+    def update_item_stock(self, name, quantity):
+        """남은 수량을 바꾸고, 0개가 되면 판매완료로 바꿈"""
+        update = {"quantity": quantity}
+        if quantity <= 0:
+            update["status"] = "sold_out"
+        self.db.child("item").child(name).update(update)
+
     def get_user(self, user_id):
         """user/아이디 정보. 없으면 None"""
         return self.db.child("user").child(user_id).get().val()

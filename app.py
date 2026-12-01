@@ -277,9 +277,73 @@ def item_like(name):
         return jsonify({"error": "좋아요 처리에 실패했습니다."}), 500
 
 
-@app.route("/reserve/done")
-def reserve_done():
-    return render_template("student/reserve_done/reserve_done.html")
+DISCOUNT_LABELS = {"closing": "마감 할인", "ewha": "이화인 할인"}
+
+
+@app.route("/reserve/<name>", methods=["POST"])
+def reserve(name):
+    if not DB.valid_key(name):
+        abort(404)
+    if not session.get("id"):
+        flash("로그인 후 예약할 수 있어요.", "error")
+        return redirect(url_for("login"))
+    if session.get("user_type") != "student":
+        flash("학생 회원만 예약할 수 있어요.", "error")
+        return redirect(url_for("product_detail", name=name))
+    if not valid_csrf_token():
+        flash("상품 화면이 만료됐습니다. 다시 시도해 주세요.", "error")
+        return redirect(url_for("product_detail", name=name))
+
+    info = DB.get_item(name)
+    if not isinstance(info, dict):
+        abort(404)
+
+    stock = int(info.get("quantity", 0) or 0)
+    qty = request.form.get("qty", 0, type=int)
+    if info.get("status") != "on_sale" or stock <= 0:
+        flash("지금은 예약할 수 없는 상품이에요.", "error")
+        return redirect(url_for("product_detail", name=name))
+    if not 1 <= qty <= stock:
+        flash(f"수량은 1개부터 {stock}개까지 예약할 수 있어요.", "error")
+        return redirect(url_for("product_detail", name=name))
+
+    seller_id = info.get("seller_id", "")
+    seller = (DB.get_user(seller_id) or {}) if seller_id else {}
+    rate = int(info.get("discount_rate", 0) or 0)
+    unit_price = int(info.get("price", 0) or 0) * (100 - rate) // 100
+    now = datetime.now()
+
+    reservation_id = DB.insert_reservation({
+        "reservation_no": f"EP-{now:%m%d}-{secrets.randbelow(10000):04d}",
+        "code": f"{secrets.randbelow(10000):04d}",
+        "buyer_id": session["id"],
+        "seller_id": seller_id,
+        "product_name": name,
+        "image": (info.get("img_path") or [""])[0],
+        "quantity": qty,
+        "unit_price": unit_price,
+        "total_price": unit_price * qty,
+        "discount": f"{DISCOUNT_LABELS.get(info.get('discount_type'), '할인')} {rate}%",
+        "pickup_start": info.get("pickup_start", ""),
+        "pickup_end": info.get("pickup_end", ""),
+        "store_name": seller.get("store_name") or seller_id,
+        "address": info.get("address") or seller.get("store_address", ""),
+        "status": "waiting",
+        "created_at": now.isoformat(timespec="seconds"),
+    })
+    DB.update_item_stock(name, stock - qty)
+    return redirect(url_for("reserve_done", reservation_id=reservation_id))
+
+
+@app.route("/reserve/done/<reservation_id>")
+def reserve_done(reservation_id):
+    if not DB.valid_key(reservation_id):
+        abort(404)
+    reservation = DB.get_reservation(reservation_id)
+    # 픽업 코드가 들어 있어서 예약한 본인만 볼 수 있음
+    if not isinstance(reservation, dict) or reservation.get("buyer_id") != session.get("id"):
+        abort(404)
+    return render_template("student/reserve_done/reserve_done.html", r=reservation)
 
 
 REVIEW_PHOTO_EXTS = {".jpg", ".jpeg", ".png"}

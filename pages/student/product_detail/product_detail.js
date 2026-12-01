@@ -124,22 +124,10 @@ document.addEventListener("DOMContentLoaded", function () {
     render();
   }
 
-  // 예약하기 버튼
-  reserveButton.addEventListener("click", () => {
-
-    const d = reserveButton.dataset;
-
-    const params = new URLSearchParams({
-      name: d.productId,
-      qty,
-      total: price * qty,
-      discount: d.discount,
-      pickup: d.pickup,
-      store: d.store,
-      address: d.address,
-    });
-
-    location.href = d.doneUrl + "?" + params.toString();
+  // 예약하기 버튼: 고른 수량을 폼에 담아 서버로 보냄
+  reserveButton.form.addEventListener("submit", () => {
+    document.getElementById("reserve-qty-input").value = qty;
+    reserveButton.disabled = true;
   });
 
 });
