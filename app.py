@@ -347,25 +347,80 @@ def reserve_done(reservation_id):
 
 
 REVIEW_PHOTO_EXTS = {".jpg", ".jpeg", ".png"}
+REVIEW_CATEGORIES = {
+    "all": "전체", "bakery": "베이커리", "lunchbox": "도시락",
+    "cafe": "카페", "snack": "분식",
+}
+REVIEW_SORTS = {"recent": "최신순", "high": "별점 높은순", "low": "별점 낮은순"}
+REVIEWS_PER_PAGE = 4
 
 
 @app.route("/reviews")
 def review_list():
     page = request.args.get("page", 1, type=int)
+    category = request.args.get("category", "all")
+    sort = request.args.get("sort", "recent")
+    if category not in REVIEW_CATEGORIES:
+        category = "all"
+    if sort not in REVIEW_SORTS:
+        sort = "recent"
     try:
         stored_reviews = DB.get_reviews()
+        items = DB.get_items()
+        reviews = []
+        for key, info in stored_reviews.items():
+            if not isinstance(info, dict):
+                continue
+            review = review_view(key, info)
+            item = items.get(review["product"])
+            item = item if isinstance(item, dict) else {}
+            item_category = item.get("category")
+            if not isinstance(item_category, str) or item_category not in REVIEW_CATEGORIES or item_category == "all":
+                item_category = None
+            if category != "all" and item_category != category:
+                continue
+            created_at = info.get("created_at")
+            created_at = created_at if isinstance(created_at, str) else ""
+            seller_id = item.get("seller_id")
+            seller_id = seller_id if isinstance(seller_id, str) and DB.valid_key(seller_id) else None
+            review.update({
+                "category": item_category,
+                "category_label": REVIEW_CATEGORIES.get(item_category, "분류 정보 없음"),
+                "seller_id": seller_id,
+                "writer": info.get("writer") or "작성자 정보 없음",
+                "created_at": created_at,
+                "date": created_at[:10].replace("-", ".") if created_at else "",
+            })
+            if not review["image_url"]:
+                review["image_url"] = review_view(key, {"img_path": item.get("img_path")})["image_url"]
+            reviews.append(review)
+
+        # Keep a stable newest-first order for equal or missing ratings.
+        reviews.sort(key=lambda review: (review["created_at"], review["id"]), reverse=True)
+        if sort in {"high", "low"}:
+            reviews.sort(key=lambda review: (
+                review["rating"] is None,
+                (-review["rating"] if sort == "high" else review["rating"]) if review["rating"] is not None else 0,
+            ))
+        total_pages = max(1, (len(reviews) + REVIEWS_PER_PAGE - 1) // REVIEWS_PER_PAGE)
+        page = max(1, min(page, total_pages))
+        start = (page - 1) * REVIEWS_PER_PAGE
+        page_reviews = reviews[start:start + REVIEWS_PER_PAGE]
+        sellers = {}
+        for review in page_reviews:
+            seller_id = review["seller_id"]
+            if seller_id and seller_id not in sellers:
+                seller = DB.get_user(seller_id)
+                sellers[seller_id] = seller.get("store_name") if isinstance(seller, dict) else None
+            review["store"] = sellers.get(seller_id) or "가게 정보 없음"
     except Exception:
         app.logger.exception("Firebase review list lookup failed")
         abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
-    reviews = [(key, info) for key, info in stored_reviews.items()
-               if isinstance(info, dict)]
-    total_pages = max(1, (len(reviews) + ITEMS_PER_PAGE - 1) // ITEMS_PER_PAGE)
-    page = max(1, min(page, total_pages))
-    start = (page - 1) * ITEMS_PER_PAGE
     return render_template(
         "student/review_list/review_list.html",
-        reviews=[review_view(key, info) for key, info in reviews[start:start + ITEMS_PER_PAGE]],
-        page=page, total_pages=total_pages, total_reviews=len(reviews),
+        reviews=page_reviews, page=page, total_pages=total_pages,
+        total_reviews=len(reviews), category=category, sort=sort,
+        categories=REVIEW_CATEGORIES, sorts=REVIEW_SORTS,
     )
 
 
@@ -414,8 +469,43 @@ def review_detail(review_id):
         abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
     if not isinstance(info, dict) or not info:
         return render_template("student/review_detail/review_detail.html", review=None), 404
-    return render_template("student/review_detail/review_detail.html",
-                           review=review_view(review_id, info))
+
+    review = review_view(review_id, info)
+    writer = info.get("writer")
+    writer = writer if isinstance(writer, str) and writer.strip() else "작성자 정보 없음"
+    created_at = info.get("created_at")
+    created_at = created_at if isinstance(created_at, str) else ""
+    raw_photos = info.get("img_path") or info.get("photo") or info.get("image") or []
+    raw_photos = raw_photos if isinstance(raw_photos, list) else [raw_photos]
+    photos = [review_view(review_id, {"img_path": photo})["image_url"] for photo in raw_photos]
+    photos = [photo for photo in photos if photo]
+
+    item = None
+    store_name = "가게 정보 없음"
+    product_name = info.get("product_name") or info.get("product")
+    try:
+        if DB.valid_key(product_name):
+            item = DB.get_item(product_name)
+            item = item if isinstance(item, dict) else None
+            seller_id = item.get("seller_id") if item else None
+            if DB.valid_key(seller_id):
+                seller = DB.get_user(seller_id)
+                if isinstance(seller, dict):
+                    store_name = seller.get("store_name") or store_name
+    except Exception:
+        app.logger.exception("Firebase review product lookup failed")
+
+    review.update({
+        "writer": writer,
+        "created_at": created_at,
+        "date": created_at[:10].replace("-", ".") if created_at else "",
+        "photos": photos,
+        "store_name": store_name,
+        "product_exists": item is not None,
+        "product_image": review_view(review_id, {"img_path": item.get("img_path")})["image_url"] if item else None,
+        "address": item.get("address") if item else None,
+    })
+    return render_template("student/review_detail/review_detail.html", review=review)
 
 
 @app.route("/reviews/write", methods=["GET", "POST"])

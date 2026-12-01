@@ -5,29 +5,92 @@
 {% endblock %}
 {% block content %}
 <section class="student-reviews" aria-label="리뷰 목록">
-  <div class="review-toolbar"><h1>리뷰 목록</h1><p class="review-count">전체 리뷰 <strong>{{ total_reviews }}개</strong></p></div>
-  <div class="review-list">
+  <nav class="category-filters" aria-label="리뷰 카테고리">
+    {% for value, label in categories.items() %}
+    <a class="category-filter{% if value == category %} active{% endif %}"
+       href="{{ url_for('review_list', category=value, sort=sort) }}"
+       {% if value == category %}aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+  </nav>
+
+  <div class="review-toolbar">
+    <p class="review-count">{{ categories[category] }} 리뷰 <strong>{{ total_reviews }}개</strong></p>
+    <button type="button" class="review-sort-trigger" id="review-sort-trigger"
+            aria-haspopup="dialog" aria-controls="review-sort-sheet" aria-expanded="false">
+      {{ sorts[sort] }}
+      <svg class="review-sort-arrow" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m6 9 6 6 6-6" />
+      </svg>
+    </button>
+    <noscript>
+      <form method="get" action="{{ url_for('review_list') }}">
+        <input type="hidden" name="category" value="{{ category }}">
+        <label>리뷰 정렬 <select name="sort">
+          {% for value, label in sorts.items() %}<option value="{{ value }}" {% if value == sort %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select></label>
+        <button type="submit">적용</button>
+      </form>
+    </noscript>
+  </div>
+
+  <div class="review-list" id="review-list">
     {% for review in reviews %}
     <article class="review-card">
-      <a class="review-photo" href="{{ url_for('review_detail', review_id=review.id) }}" aria-label="{{ review.title }} 상세 보기">
-        <span class="photo-placeholder">사진 없음</span>
-        {% if review.image_url %}<img src="{{ review.image_url }}" alt="{{ review.product }} 리뷰 사진" loading="lazy" onerror="this.hidden=true">{% endif %}
-      </a>
-      <h2 class="review-title"><a href="{{ url_for('review_detail', review_id=review.id) }}">{{ review.title }}</a></h2>
-      <p class="product-name">{{ review.product }}</p>
+      <div class="review-card-header">
+        <div class="review-thumbnail">
+          <span>사진 없음</span>
+          {% if review.image_url %}<img src="{{ review.image_url }}" alt="{{ review.product }} 리뷰 사진" loading="lazy" onerror="this.hidden=true">{% endif %}
+        </div>
+        <div class="review-info">
+          <div class="store-heading">
+            <span class="store-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v10h16V10M3 5h18l-1 5H4L3 5ZM9 20v-7h6v7"/><path d="M4 10c1 2 3 2 4 0 1 2 3 2 4 0 1 2 3 2 4 0 1 2 3 2 4 0"/></svg></span>
+            <h2 class="store-name">{{ review.store }}</h2>
+          </div>
+          <p class="product-name">{{ review.product }}</p>
+          <p class="product-category">{{ review.category_label }}</p>
+          {% if review.rating %}
+          <div class="review-stars" aria-label="별점 {{ review.rating }}점">
+            <span aria-hidden="true">{{ '★' * review.rating }}<span class="empty-stars">{{ '★' * (5 - review.rating) }}</span></span><span class="rating-number">{{ '%.1f'|format(review.rating) }}</span>
+          </div>
+          {% else %}<p class="review-author">별점 정보 없음</p>{% endif %}
+          <p class="review-author">{{ review.writer }}{% if review.date %} · <time datetime="{{ review.created_at }}">{{ review.date }}</time>{% endif %}</p>
+        </div>
+      </div>
+      <p class="review-excerpt">{{ review.body }}</p>
+      <div class="review-detail-row"><a class="review-detail-link" href="{{ url_for('review_detail', review_id=review.id) }}" aria-label="{{ review.title }} 자세히 보기">자세히 보기 <span class="detail-arrow" aria-hidden="true">›</span></a></div>
     </article>
     {% else %}
-    <p class="empty-reviews">등록된 리뷰가 없습니다.</p>
+    <p class="empty-reviews">{% if category == 'all' %}등록된 리뷰가 없습니다.{% else %}해당 카테고리에 등록된 리뷰가 없습니다.{% endif %}</p>
     {% endfor %}
   </div>
+
+  {% if total_reviews %}
   <nav class="review-pagination" aria-label="리뷰 페이지 이동">
-    {% if page > 1 %}<a class="pagination-button arrow" href="{{ url_for('review_list', page=page-1) }}" aria-label="이전 페이지">‹</a>
+    {% if page > 1 %}<a class="pagination-button arrow" href="{{ url_for('review_list', category=category, sort=sort, page=page-1) }}" aria-label="이전 페이지">‹</a>
     {% else %}<span class="pagination-button arrow" aria-disabled="true">‹</span>{% endif %}
-    {% for n in range(1, total_pages + 1) %}
-    <a class="pagination-button{% if n == page %} active{% endif %}" href="{{ url_for('review_list', page=n) }}" {% if n == page %}aria-current="page"{% endif %}>{{ n }}</a>
+    {% set start_page = [1, [page - 2, total_pages - 4]|min]|max %}
+    {% for number in range(start_page, [total_pages, start_page + 4]|min + 1) %}
+    <a class="pagination-button{% if number == page %} active{% endif %}" href="{{ url_for('review_list', category=category, sort=sort, page=number) }}" {% if number == page %}aria-current="page"{% endif %}>{{ number }}</a>
     {% endfor %}
-    {% if page < total_pages %}<a class="pagination-button arrow" href="{{ url_for('review_list', page=page+1) }}" aria-label="다음 페이지">›</a>
+    {% if page < total_pages %}<a class="pagination-button arrow" href="{{ url_for('review_list', category=category, sort=sort, page=page+1) }}" aria-label="다음 페이지">›</a>
     {% else %}<span class="pagination-button arrow" aria-disabled="true">›</span>{% endif %}
   </nav>
+  {% endif %}
+
+  <div class="review-sort-sheet" id="review-sort-sheet" hidden>
+    <div class="review-sort-backdrop" id="review-sort-backdrop"></div>
+    <div class="review-sort-panel" role="dialog" aria-modal="true" aria-labelledby="review-sort-title" tabindex="-1">
+      <div class="review-sort-handle"></div>
+      <div class="review-sort-header"><h2 id="review-sort-title">리뷰 정렬</h2><button type="button" class="review-sort-close" id="review-sort-close" aria-label="닫기">✕</button></div>
+      {% for value, label in sorts.items() %}
+      <a class="review-sort-option{% if value == sort %} active{% endif %}" href="{{ url_for('review_list', category=category, sort=value) }}" {% if value == sort %}aria-current="true"{% endif %}>
+        <span>{{ label }}</span><span class="review-sort-check" aria-hidden="true">✓</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
 </section>
+{% endblock %}
+{% block js %}
+<script src="{{ url_for('static', filename='student/review_list/review_list.js') }}"></script>
 {% endblock %}
