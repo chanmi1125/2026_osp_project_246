@@ -55,6 +55,12 @@ class DBhandler:
         """Read one review without changing the stored schema."""
         return self.db.child("review").child(review_id).get().val()
 
+    def set_review_reply(self, review_id, reply):
+        """Save the owner's reply without replacing the other review fields."""
+        if not self.valid_key(review_id):
+            raise ValueError("잘못된 리뷰 경로입니다.")
+        self.db.child("review").child(review_id).update({"reply": reply})
+
     def insert_reservation(self, reservation_info):
         """reservation 노드 아래에 push()로 저장하고 자동 생성된 키를 돌려줌"""
         return self.db.child("reservation").push(reservation_info)["name"]
