@@ -9,6 +9,9 @@ class DBhandler:
         config_path = Path(__file__).resolve().parent / 'authentication' / 'firebase_auth.json'
         with config_path.open(encoding='utf-8') as f:
             config = json.load(f)
+        key_path = config_path.with_name("serviceAccountKey.json")
+        if key_path.is_file():
+            config.setdefault("serviceAccount", str(key_path))
         self.firebase = pyrebase.initialize_app(config)
 
     @property
