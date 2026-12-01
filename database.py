@@ -87,6 +87,32 @@ class DBhandler:
         self.db.child("user").child(user_id).set(user_info)
         return True
 
+    def find_user_ids_by_email(self, email):
+        """이 이메일로 가입한 아이디 목록 (대소문자 구분 없음)"""
+        users = self.db.child("user").get().val() or {}
+        email = email.strip().lower()
+        return [
+            user_id for user_id, info in users.items()
+            if isinstance(info, dict) and str(info.get("email", "")).lower() == email
+        ]
+
+    def save_reset_code(self, user_id, info):
+        """비밀번호 찾기 인증번호 정보를 reset_code/아이디 에 저장"""
+        self.db.child("reset_code").child(user_id).set(info)
+
+    def get_reset_code(self, user_id):
+        return self.db.child("reset_code").child(user_id).get().val()
+
+    def update_reset_code(self, user_id, info):
+        self.db.child("reset_code").child(user_id).update(info)
+
+    def delete_reset_code(self, user_id):
+        self.db.child("reset_code").child(user_id).remove()
+
+    def update_password(self, user_id, pw_hash):
+        """user/아이디의 비밀번호 해시만 바꿈"""
+        self.db.child("user").child(user_id).update({"pw": pw_hash})
+
     def authenticate_user(self, user_id, pw_hash):
         """Firebase user/<아이디>의 기존 해시를 확인하고 최소 회원 정보만 반환."""
         if (not isinstance(user_id, str) or not user_id

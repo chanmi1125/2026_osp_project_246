@@ -68,7 +68,7 @@
         <input type="checkbox" name="remember">
         <span>로그인 상태 유지</span>
       </label>
-      <a href="#" class="login-find">아이디 · 비밀번호 찾기</a>
+      <a href="{{ url_for('find_account') }}" class="login-find">아이디 · 비밀번호 찾기</a>
     </div>
 
     <p class="login-error" id="login-error" role="alert" hidden>아이디 또는 비밀번호가 맞지 않아요</p>
