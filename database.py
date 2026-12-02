@@ -2,6 +2,7 @@ import pyrebase
 import json
 import hmac
 import re
+from urllib.parse import quote
 from pathlib import Path
 
 class DBhandler:
@@ -65,6 +66,54 @@ class DBhandler:
     def get_reservation(self, reservation_id):
         """예약 하나 조회. 없으면 None"""
         return self.db.child("reservation").child(reservation_id).get().val()
+
+    def get_owner_reservations(self, seller_id):
+        """서버에서 로그인한 사장님의 예약만 골라 반환한다."""
+        rows = self.db.child("reservation").get().val() or {}
+        if not isinstance(rows, dict):
+            return {}
+        return {
+            key: row for key, row in sorted(rows.items(), reverse=True)
+            if isinstance(row, dict) and row.get("seller_id") == seller_id
+        }
+
+    def complete_owner_pickup(self, reservation_id, seller_id, code):
+        """예약을 읽은 시점의 ETag가 일치할 때만 완료 상태를 저장한다."""
+        database = self.db
+        url = f"{database.database_url.rstrip('/')}/reservation/{quote(reservation_id, safe='')}.json"
+        headers = database.build_headers()
+
+        for _ in range(3):
+            current = database.requests.get(
+                url, headers={**headers, "X-Firebase-ETag": "true"}, timeout=8,
+            )
+            current.raise_for_status()
+            reservation = current.json()
+            if (
+                not isinstance(reservation, dict)
+                or reservation.get("seller_id") != seller_id
+                or reservation.get("code") != code
+            ):
+                return "missing"
+            if reservation.get("status") == "completed":
+                return "completed"
+            if reservation.get("status") != "waiting":
+                return "closed"
+            etag = current.headers.get("ETag")
+            if not etag:
+                raise ValueError("Firebase reservation response did not include an ETag")
+
+            response = database.requests.put(
+                url,
+                headers={**headers, "if-match": etag},
+                json={**reservation, "status": "completed", "completed_at": {".sv": "timestamp"}},
+                timeout=8,
+            )
+            if response.status_code != 412:
+                response.raise_for_status()
+                return "completed"
+
+        return "conflict"
 
     def update_item_stock(self, name, quantity):
         """남은 수량을 바꾸고, 0개가 되면 판매완료로 바꿈"""

@@ -1,8 +1,12 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta
+
+from oauth2client.client import Error as CredentialError
+from requests import RequestException
 
 from flask import Flask, render_template, redirect, url_for, request, flash, jsonify, session, abort
 
@@ -403,19 +407,56 @@ def review_view(review_id, info):
 @app.route("/reviews/<review_id>")
 @app.route("/view_review_detail/<review_id>", endpoint="view_review_detail")
 def review_detail(review_id):
-    if (any(char in review_id for char in '.#$[]/')
-            or any(ord(char) < 32 or ord(char) == 127 for char in review_id)
-            or len(review_id.encode("utf-8")) > 768):
+    if not DB.valid_key(review_id):
         abort(404)
+
     try:
         info = DB.get_review_by_id(review_id)
     except Exception:
         app.logger.exception("Firebase review detail lookup failed")
         abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    template = "student/review_detail/review_detail.html"
     if not isinstance(info, dict) or not info:
-        return render_template("student/review_detail/review_detail.html", review=None), 404
-    return render_template("student/review_detail/review_detail.html",
-                           review=review_view(review_id, info))
+        return render_template(template, review=None), 404
+
+    review = review_view(review_id, info)
+    product_name = info.get("product_name") or info.get("product")
+    review["product_exists"] = False
+
+    if DB.valid_key(product_name):
+        try:
+            product = DB.get_item(product_name)
+        except Exception:
+            app.logger.exception("Firebase review product lookup failed")
+            product = None
+
+        if isinstance(product, dict) and product:
+            review["product"] = product_name
+            review["product_exists"] = True
+            review["address"] = product.get("address", "")
+
+            images = product.get("img_path")
+            if isinstance(images, list):
+                images = next(
+                    (path for path in images if isinstance(path, str) and path),
+                    None,
+                )
+            if isinstance(images, str) and images:
+                review["product_image"] = url_for("static", filename=images)
+
+            seller_id = product.get("seller_id")
+            if DB.valid_key(seller_id):
+                try:
+                    seller = DB.get_user(seller_id)
+                except Exception:
+                    app.logger.exception("Firebase review seller lookup failed")
+                    seller = None
+
+                if isinstance(seller, dict):
+                    review["store_name"] = seller.get("store_name", "")
+
+    return render_template(template, review=review)
 
 
 @app.route("/reviews/write", methods=["GET", "POST"])
@@ -505,7 +546,88 @@ def product_register():
 
 @app.route("/owner/reservations")
 def owner_reservations():
-    return render_template("owner/reservations/reservations.html")
+    if not session.get("id"):
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+
+    try:
+        rows = DB.get_owner_reservations(session["id"])
+    except (RequestException, CredentialError, ValueError):
+        app.logger.warning("Could not load owner reservations")
+        return render_template(
+            "owner/reservations/reservations.html", reservations=[],
+            load_error="예약을 불러오지 못했습니다. 새로고침해 주세요.",
+        ), 503
+
+    reservations = [
+        {
+            "id": key,
+            "number": row.get("reservation_no", key),
+            "product": row.get("product_name", ""),
+            "image": row.get("image"),
+            "price": row.get("total_price", 0),
+            "buyer": row.get("buyer_id", ""),
+            "quantity": row.get("quantity", 1),
+            "pickup_start": row.get("pickup_start", ""),
+            "pickup_end": row.get("pickup_end", ""),
+            "status": row["status"],
+        }
+        for key, row in rows.items()
+        if row.get("status") in ("waiting", "completed", "cancelled")
+    ]
+    return render_template("owner/reservations/reservations.html", reservations=reservations)
+
+
+@app.post("/owner/reservations/pickup")
+def owner_pickup():
+    seller_id = session.get("id")
+    if not seller_id:
+        return jsonify(message="다시 로그인해 주세요."), 401
+    if session.get("user_type") != "owner":
+        return jsonify(message="사장님 계정으로 이용해 주세요."), 403
+    if not valid_csrf_token():
+        return jsonify(message="화면을 새로고침한 뒤 다시 시도해 주세요."), 400
+
+    code = request.form.get("code", "")
+    if not re.fullmatch(r"[0-9]{4}", code):
+        return jsonify(message="픽업 코드 숫자 4자리를 입력해 주세요."), 400
+    action = request.form.get("action")
+    reservation_id = request.form.get("reservation_id", "")
+    if action not in ("verify", "complete") or (
+        (reservation_id or action == "complete") and not DB.valid_key(reservation_id)
+    ):
+        return jsonify(message="예약을 다시 선택해 주세요."), 400
+
+    try:
+        if action == "complete":
+            result = DB.complete_owner_pickup(reservation_id, seller_id, code)
+            if result == "completed":
+                return jsonify(id=reservation_id, status="completed", message="픽업이 완료되었습니다.")
+            if result == "conflict":
+                return jsonify(message="예약 정보가 변경되었습니다. 다시 확인해 주세요."), 409
+            if result == "closed":
+                return jsonify(message="픽업 대기 상태인 예약만 완료할 수 있습니다."), 409
+        elif reservation_id:
+            row = DB.get_reservation(reservation_id)
+            if isinstance(row, dict) and row.get("seller_id") == seller_id and row.get("code") == code:
+                if row.get("status") != "waiting":
+                    return jsonify(message="픽업 대기 상태인 예약만 확인할 수 있습니다."), 409
+                return jsonify(id=reservation_id)
+        else:
+            matches = [
+                key for key, row in DB.get_owner_reservations(seller_id).items()
+                if row.get("status") == "waiting" and row.get("code") == code
+            ]
+            if len(matches) == 1:
+                return jsonify(id=matches[0])
+            if matches:
+                return jsonify(message="같은 코드의 예약이 여러 건입니다. 예약 번호를 대조한 뒤 해당 카드에서 코드를 확인해 주세요."), 409
+    except (RequestException, CredentialError, ValueError):
+        app.logger.warning("Could not process pickup request")
+        return jsonify(message="예약 서버에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요."), 503
+
+    return jsonify(message="코드와 일치하는 픽업 대기 예약이 없습니다."), 404
 
 
 @app.route("/owner/reviews")
