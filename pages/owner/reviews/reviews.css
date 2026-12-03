@@ -282,3 +282,14 @@
 html {
   scrollbar-gutter: stable;
 }
+
+.review-message, .review-empty {
+  margin: 0;
+  padding: 14px;
+  color: var(--sub);
+  text-align: center;
+}
+
+.review-empty[hidden] {
+  display: none;
+}

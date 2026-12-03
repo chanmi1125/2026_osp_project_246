@@ -16,6 +16,7 @@ from flask import Flask, render_template, redirect, url_for, request, flash, jso
 
 from database import DBhandler
 from werkzeug.utils import secure_filename
+from werkzeug.exceptions import HTTPException
 from email.message import EmailMessage
 from pathlib import Path
 from uuid import uuid4
@@ -837,7 +838,89 @@ def owner_pickup():
 
 @app.route("/owner/reviews")
 def owner_reviews():
-    return render_template("owner/reviews/reviews.html")
+    if not session.get("id"):
+        flash("로그인 후 이용할 수 있어요.", "error")
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+
+    try:
+        items = DB.get_items()
+        stored_reviews = DB.get_reviews()
+    except Exception:
+        app.logger.exception("Firebase owner review lookup failed")
+        abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    owner_id = session["id"]
+    owned_products = {name for name, item in items.items()
+                      if isinstance(item, dict) and item.get("seller_id") == owner_id}
+    reviews = []
+    for review_id, info in stored_reviews.items():
+        if not isinstance(info, dict):
+            continue
+        product_name = info.get("product_name") or info.get("product")
+        if not isinstance(product_name, str) or product_name not in owned_products:
+            continue
+        review = review_view(review_id, info)
+        created_at = info.get("created_at")
+        date_iso = created_at[:10] if isinstance(created_at, str) else ""
+        review.update({
+            "user": info.get("writer") or "알 수 없음",
+            "date_iso": date_iso,
+            "date": date_iso.replace("-", "."),
+            "text": review["body"],
+            "reply": info.get("reply") if isinstance(info.get("reply"), str) else "",
+        })
+        reviews.append(review)
+
+    reviews.sort(key=lambda review: (review["date_iso"], review["id"]), reverse=True)
+    ratings = [review["rating"] for review in reviews if review["rating"] is not None]
+    distribution = {score: ratings.count(score) for score in range(1, 6)}
+    return render_template(
+        "owner/reviews/reviews.html", reviews=reviews,
+        average_rating=sum(ratings) / len(ratings) if ratings else 0,
+        distribution=distribution, rated_count=len(ratings),
+        pending_count=sum(not review["reply"] for review in reviews),
+    )
+
+
+@app.route("/owner/reviews/<review_id>/reply", methods=["POST"])
+def owner_review_reply(review_id):
+    if not session.get("id"):
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+    if not valid_csrf_token():
+        abort(403)
+    if not DB.valid_key(review_id):
+        abort(404)
+
+    reply = request.form.get("reply", "").strip()
+    if not reply or len(reply) > 300:
+        flash("답글은 1자 이상 300자 이하로 입력해 주세요.", "error")
+        return redirect(url_for("owner_reviews"))
+
+    try:
+        review = DB.get_review_by_id(review_id)
+        if not isinstance(review, dict):
+            abort(404)
+        product_name = review.get("product_name") or review.get("product")
+        if not DB.valid_key(product_name):
+            abort(404)
+        product = DB.get_item(product_name)
+        if not isinstance(product, dict) or product.get("seller_id") != session["id"]:
+            abort(404)
+        if review.get("reply"):
+            flash("이미 답글이 등록된 리뷰입니다.", "error")
+            return redirect(url_for("owner_reviews"))
+        DB.set_review_reply(review_id, reply)
+    except HTTPException:
+        raise
+    except Exception:
+        app.logger.exception("Firebase review reply save failed")
+        abort(503, description="답글을 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    flash("답글을 등록했습니다.", "success")
+    return redirect(url_for("owner_reviews"))
 
 
 @app.route("/owner/mypage")

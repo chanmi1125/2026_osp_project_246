@@ -12,28 +12,23 @@
 
 {% block content %}
 
-{% if reviews is not defined %}
-  {% set reviews = [
-    {"id": 1, "user": "eunha22", "date": "2026.10.12", "date_iso": "2026-10-12", "product": "플레인 베이글", "rating": 4, "text": "쫄깃하고 고소해요! 마감 할인가라 가격도 착해서 자주 올 것 같아요.", "reply": ""},
-    {"id": 2, "user": "minji", "date": "2026.10.10", "date_iso": "2026-10-10", "product": "버터 크루아상 세트", "rating": 5, "text": "버터 향이 진하고 겉결이 바삭해요. 픽업도 빨라서 좋았어요!", "reply": "맛있게 드셔주셔서 감사해요! 다음에도 갓 구운 빵으로 준비할게요."},
-    {"id": 3, "user": "green", "date": "2026.10.13", "date_iso": "2026-10-13", "product": "아메리카노+스콘", "rating": 4, "text": "스콘이 촉촉하고 커피랑 잘 어울려요. 마감 할인 덕분에 만족스러웠습니다.", "reply": ""},
-    {"id": 4, "user": "ewha23", "date": "2026.10.08", "date_iso": "2026-10-08", "product": "플레인 베이글", "rating": 5, "text": "베이글이 담백하고 직원분도 친절하셨어요. 다음에도 이용할게요.", "reply": "방문해 주셔서 감사합니다. 다음에도 맛있게 준비해 드릴게요!"},
-    {"id": 5, "user": "breadlover", "date": "2026.10.06", "date_iso": "2026-10-06", "product": "버터 크루아상 세트", "rating": 5, "text": "빵이 바삭하고 따뜻해서 너무 맛있게 먹었어요.", "reply": "좋은 후기 감사드려요!"}
-  ] %}
-{% endif %}
-
 {% set review_count = reviews | length %}
-{% set average_rating = (reviews | sum(attribute='rating') / review_count) if review_count else 0 %}
 {% set star_rating = ((average_rating * 2 + 0.5) | int) / 2 %}
+{% set displayed_rating = '%.1f'|format(average_rating) if rated_count else '0' %}
 
 <section class="received-reviews" aria-label="사장님 받은 리뷰">
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for category, message in messages %}
+      <p class="review-message" role="status">{{ message }}</p>
+    {% endfor %}
+  {% endwith %}
 
   <section class="card rating-summary" aria-label="리뷰 평점 요약">
 
     <div class="rating-score">
-      <strong class="score-number">{{ "%.1f"|format(average_rating) }}</strong>
+      <strong class="score-number">{{ displayed_rating }}</strong>
 
-    <span class="score-stars" aria-label="평균 별점 {{ '%.1f'|format(average_rating) }}점">
+    <span class="score-stars" aria-label="평균 별점 {{ displayed_rating }}점">
       {% for n in range(5) %}
         {% if star_rating >= n + 1 %}
           <span class="score-star full">&#9733;</span>
@@ -49,11 +44,9 @@
   </div>
 
   <div class="rating-distribution" aria-label="별점별 리뷰 개수">
-    <div class="rating-row"><span>5</span><div class="rating-track"><span style="width:100%"></span></div><span>3</span></div>
-    <div class="rating-row"><span>4</span><div class="rating-track"><span style="width:66.67%"></span></div><span>2</span></div>
-    <div class="rating-row"><span>3</span><div class="rating-track"><span style="width:0%"></span></div><span>0</span></div>
-    <div class="rating-row"><span>2</span><div class="rating-track"><span style="width:0%"></span></div><span>0</span></div>
-    <div class="rating-row"><span>1</span><div class="rating-track"><span style="width:0%"></span></div><span>0</span></div>
+    {% for score in range(5, 0, -1) %}
+    <div class="rating-row"><span>{{ score }}</span><div class="rating-track"><span style="width:{{ (distribution[score] / rated_count * 100) if rated_count else 0 }}%"></span></div><span>{{ distribution[score] }}</span></div>
+    {% endfor %}
   </div>
   </section>
 
@@ -63,7 +56,7 @@
 
     <button type="button" class="review-filter"
             data-status="pending" aria-pressed="false">
-      답글 대기 <span id="pending-count">2</span>
+      답글 대기 <span id="pending-count">{{ pending_count }}</span>
     </button>
   </div>
 
@@ -82,9 +75,9 @@
             <time class="review-date" datetime="{{ review.date_iso }}">{{ review.date }}</time>
           </div>
 
-          <div class="review-stars" aria-label="별점 {{ review.rating }}점">
+          {% if review.rating %}<div class="review-stars" aria-label="별점 {{ review.rating }}점">
             <span>{% for n in range(review.rating) %}&#9733;{% endfor %}</span><span class="empty-stars">{% for n in range(5 - review.rating) %}&#9733;{% endfor %}</span>
-          </div>
+          </div>{% else %}<div class="review-date">별점 정보 없음</div>{% endif %}
         </div>
 
         <span class="product-tag">{{ review.product }}</span>
@@ -99,7 +92,8 @@
       </div>
       
       {% else %}
-      <form class="reply-form">
+      <form class="reply-form" method="post" action="{{ url_for('owner_review_reply', review_id=review.id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <input type="text" class="reply-input" name="reply" maxlength="300"
                placeholder="학생에게 답글을 남겨보세요"
                aria-label="{{ review.user }}님 리뷰에 답글 작성" required>
@@ -108,8 +102,11 @@
       {% endif %}
 
     </article>
+    {% else %}
+    <p class="review-empty">아직 받은 리뷰가 없습니다.</p>
     {% endfor %}
   </div>
+  {% if reviews %}<p class="review-empty" id="pending-empty" hidden>답글을 기다리는 리뷰가 없습니다.</p>{% endif %}
 
   </section>
 {% endblock %}
