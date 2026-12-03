@@ -1,71 +1,297 @@
-.reservation-filters { margin: -20px 0 0; background: var(--white); border-bottom: 1px solid var(--divider); border-image: linear-gradient(var(--divider), var(--divider)) 0 0 1 0 / 0 0 1px 0 / 0 100vmax; box-shadow: 0 0 0 100vmax var(--white); clip-path: inset(0 -100vmax); }
-.reservation-filters > div { display: flex; gap: 6px; padding: 12px 0; overflow-x: auto; }
-.reservation-filters button { flex: none; padding: 9px 14px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: 14px; line-height: 17px; white-space: nowrap; }
-.reservation-filters button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--white); font-weight: 700; }
- 
-.reservations { display: flex; flex-direction: column; width: 100%; }
-.reservation-content { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; }
- 
-.reservation-summary { display: flex; padding: 18px 8px; }
-.reservation-summary > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.reservation-summary > div + div { border-left: 1px solid var(--divider); }
-.reservation-summary strong { font-size: 20px; color: var(--primary); }
-.reservation-summary [data-count="waiting"] { color: var(--coral); }
-.reservation-summary span { font-size: 12px; color: var(--sub); }
- 
-.pickup-code-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
-.pickup-code-card h2 { font-size: 15px; }
-.pickup-code-card p { font-size: 12px; color: var(--sub); line-height: 1.4; }
-.pickup-input-row { display: flex; gap: 8px; }
-.pickup-digits { display: flex; gap: 8px; }
-.pickup-digits input { width: 48px; height: 48px; min-width: 0; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); text-align: center; color: var(--text); font-family: inherit; font-size: 20px; font-weight: 700; }
-.pickup-digits input:not(:placeholder-shown) { border: 1.5px solid var(--primary); background: var(--white); }
-.pickup-digits input::placeholder { color: var(--placeholder); }
-.pickup-confirm { flex: 1; min-height: 48px; padding: 0 14px; border-radius: 12px; background: var(--primary); color: var(--white); font-size: 15px; font-weight: 700; }
- 
-#pickup-feedback { color: var(--primary); }
-#pickup-feedback.is-error { color: var(--coral); }
- 
-#reservation-list { display: grid; gap: 14px; }
-.reservation-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; }
-.reservation-thumb { flex: none; width: 60px; height: 60px; border-radius: 12px; }
-.reservation-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.reservation-info h2 { font-size: 15px; line-height: 18px; overflow-wrap: anywhere; }
-.reservation-info > strong { font-size: 13px; line-height: 16px; color: var(--primary); }
-.reservation-info p { font-size: 12px; line-height: 14px; color: var(--sub); }
-.reservation-info .pickup-time { color: var(--label); }
- 
-.reservation-badges { display: flex; gap: 4px; flex-wrap: wrap; }
-.reservation-state,
-.reservation-soon { padding: 4px 9px; border-radius: 999px; background: var(--chip); color: var(--primary); font-size: 11px; font-weight: 700; }
-.reservation-soon { background: var(--coral); color: var(--white); }
-[data-status="cancelled"] .reservation-state { background: var(--divider); color: var(--sub); }
- 
-.complete-pickup { flex: none; padding: 8px 14px; border: 1px solid var(--primary); border-radius: 999px; background: var(--white); color: var(--primary); font-size: 12px; font-weight: 700; }
-.complete-pickup.is-soon { background: var(--primary); color: var(--white); }
- 
-.reservation-demo { font-size: 12px; line-height: 1.5; color: var(--sub); }
-#reservation-empty { text-align: center; font-size: 14px; color: var(--sub); }
- 
-.reservations [hidden] { display: none !important; }
-.reservation-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
- 
-#pickup-dialog { width: min(380px, calc(100% - 40px)); margin: auto; padding: 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--white); color: var(--text); }
-#pickup-dialog::backdrop { background: color-mix(in srgb, var(--text) 50%, transparent); }
-#pickup-dialog h2 { margin-bottom: 16px; font-size: 19px; }
-#pickup-dialog p { margin-bottom: 12px; font-size: 14px; line-height: 1.6; }
-#pickup-dialog form > div { display: flex; gap: 12px; margin-top: 20px; }
-#pickup-dialog button { flex: 1; }
- 
+.reservation-filters {
+  margin: -20px 0 0;
+  background: var(--white);
+  border-bottom: 1px solid var(--divider);
+  border-image: linear-gradient(var(--divider), var(--divider)) 0 0 1 0 / 0 0 1px 0 / 0 100vmax;
+  box-shadow: 0 0 0 100vmax var(--white);
+  clip-path: inset(0 -100vmax);
+}
+.reservation-filters > div {
+  max-width: 480px;
+  margin-inline: auto;
+  display: flex;
+  gap: 6px;
+  padding: 12px 0;
+  overflow-x: auto;
+}
+.reservation-filters button {
+  flex: none;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+.reservation-filters button[aria-pressed="true"] {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--white);
+  font-weight: 700;
+}
+.reservations {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+.reservation-content {
+  width: 100%;
+  max-width: 480px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 16px;
+}
+.reservation-summary {
+  display: flex;
+  padding: 18px 8px;
+}
+.reservation-summary > div {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.reservation-summary > div + div {
+  border-left: 1px solid var(--divider);
+}
+.reservation-summary strong {
+  font-size: 20px;
+  color: var(--primary);
+}
+.reservation-summary [data-count="waiting"] {
+  color: var(--coral);
+}
+.reservation-summary span {
+  font-size: 12px;
+  color: var(--sub);
+}
+.pickup-code-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+}
+.pickup-code-card h2 {
+  font-size: 15px;
+}
+.pickup-code-card p {
+  font-size: 12px;
+  color: var(--sub);
+  line-height: 1.4;
+}
+.pickup-input-row {
+  display: flex;
+  gap: 8px;
+}
+.pickup-digits {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 48px));
+  flex: 0 1 216px;
+  min-width: 0;
+  gap: 8px;
+}
+.pickup-digits input {
+  width: 100%;
+  height: 48px;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  text-align: center;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 700;
+}
+.pickup-digits input:not(:placeholder-shown) {
+  border-color: var(--primary);
+  background: var(--white);
+}
+.pickup-digits input::placeholder {
+  color: var(--placeholder);
+}
+.pickup-input-row .pickup-confirm {
+  flex: 0 0 96px;
+}
+
+.pickup-confirm {
+  flex: 1;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--white);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#pickup-feedback {
+  color: var(--primary);
+}
+#pickup-feedback:empty {
+  display: none;
+}
+#pickup-feedback.is-error,
+#pickup-dialog-error {
+  color: var(--coral);
+}
+#clear-pickup-selection {
+  align-self: flex-start;
+  color: var(--primary);
+  text-decoration: underline;
+}
+#reservation-list {
+  display: grid;
+  gap: 14px;
+}
+.reservation-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.reservation-thumb {
+  flex: none;
+  width: 60px;
+  height: 60px;
+  border-radius: 12px;
+}
+.reservation-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.reservation-info h2 {
+  font-size: 15px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.reservation-info > strong {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--primary);
+}
+.reservation-info p {
+  font-size: 12px;
+  line-height: 14px;
+  color: var(--sub);
+}
+.reservation-info .pickup-time {
+  color: var(--label);
+}
+.reservation-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.reservation-state {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--chip);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+[data-status="cancelled"] .reservation-state {
+  background: var(--divider);
+  color: var(--sub);
+}
+
+.complete-pickup {
+  flex: none;
+  padding: 8px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: var(--white);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#reservation-empty {
+  text-align: center;
+  font-size: 14px;
+  color: var(--sub);
+}
+.reservations [hidden] {
+  display: none !important;
+}
+
+#pickup-dialog {
+  width: min(380px, calc(100% - 40px));
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--white);
+  color: var(--text);
+}
+#pickup-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 50%, transparent);
+}
+#pickup-dialog h2 {
+  margin-bottom: 16px;
+  font-size: 19px;
+}
+#pickup-dialog p {
+  margin-bottom: 12px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+#pickup-dialog form > div {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+#pickup-dialog button {
+  flex: 1;
+}
+
 .reservation-filters button:focus-visible,
 .reservations button:focus-visible,
 .pickup-digits input:focus-visible,
-#pickup-dialog button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
- 
+#pickup-dialog button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@media (max-width: 480px) {
+  .pickup-digits {
+    grid-template-columns: repeat(4, minmax(0, 44px));
+    flex-basis: 200px;
+    gap: 6px;
+  }
+  .pickup-digits input {
+    height: 40px;
+    font-size: 17px;
+    border-radius: 10px;
+  }
+  .pickup-input-row .pickup-confirm {
+    flex-basis: 76px;
+    min-height: 40px;
+    border-radius: 10px;
+  }
+}
+
 @media (max-width: 370px) {
-  .pickup-digits { flex: 1; gap: 5px; }
-  .pickup-digits input { width: calc((100% - 15px) / 4); }
-  .reservation-card { gap: 8px; padding: 14px 12px; }
-  .reservation-thumb { width: 44px; height: 44px; }
-  .complete-pickup { padding: 8px; }
+  .reservation-card {
+    gap: 8px;
+    padding: 14px 12px;
+  }
+  .reservation-thumb {
+    width: 44px;
+    height: 44px;
+  }
+  .complete-pickup {
+    padding: 8px;
+  }
 }

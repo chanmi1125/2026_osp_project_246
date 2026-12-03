@@ -1,96 +1,191 @@
 document.addEventListener('DOMContentLoaded', () => {
-  const root = document.querySelector('.reservations');
-  if (!root) return;
- 
+  const form = document.getElementById('pickup-code-form');
+  if (!form) return;
+
+  const root = form.closest('.reservations');
   const cards = Array.from(root.querySelectorAll('.reservation-card'));
-  const filters = Array.from(document.querySelectorAll('[data-filter]'));
-  const digits = Array.from(root.querySelectorAll('.pickup-digits input'));
+  const filters = Array.from(root.querySelectorAll('[data-filter]'));
+  const menuCount = document.querySelector('[data-owner-waiting-count]');
+  const digits = Array.from(form.querySelectorAll('.pickup-digits input'));
   const feedback = document.getElementById('pickup-feedback');
+  const selection = document.getElementById('pickup-selection');
+  const clearSelection = document.getElementById('clear-pickup-selection');
   const dialog = document.getElementById('pickup-dialog');
- 
-  let filter = 'all', pending = null, opener = null;
- 
+  const dialogError = document.getElementById('pickup-dialog-error');
+  const submit = form.querySelector('button[type="submit"]');
+
+  let filter = 'all';
+  let selected = null;
+  let pending = null;
+
   function message(text, error = false) {
-    feedback.hidden = false;
     feedback.textContent = text;
     feedback.classList.toggle('is-error', error);
-    digits.forEach(input => input.setAttribute('aria-invalid', String(error)));
   }
- 
+
   function render() {
-    const counts = {waiting:0, completed:0, cancelled:0};
-    cards.forEach(card => { counts[card.dataset.status]++; card.hidden = filter !== 'all' && card.dataset.status !== filter; });
-    document.querySelectorAll('[data-count]').forEach(node => { node.textContent = counts[node.dataset.count]; });
-    filters.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === filter)));
+    const counts = {waiting: 0, completed: 0, cancelled: 0};
+
+    cards.forEach(card => {
+      counts[card.dataset.status]++;
+      card.hidden = filter !== 'all' && card.dataset.status !== filter;
+    });
+
+    root.querySelectorAll('[data-count]').forEach(node => {
+      node.textContent = counts[node.dataset.count];
+    });
+
+    if (menuCount) menuCount.textContent = counts.waiting;
+    filters.forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+    });
+
     document.getElementById('reservation-empty').hidden = cards.some(card => !card.hidden);
   }
- 
-  filters.forEach(button => button.addEventListener('click', () => { filter = button.dataset.filter; render(); }));
- 
-  digits.forEach((input, i) => {
+
+  function select(card) {
+    selected = card;
+    selection.textContent = card
+      ? '선택한 예약 ' + card.querySelector('.reservation-number').textContent
+      : '';
+    selection.hidden = !card;
+    clearSelection.hidden = !card;
+  }
+
+  async function pickup(action, id, code) {
+    const data = new FormData(form);
+    data.set('action', action);
+    data.set('code', code);
+    data.set('reservation_id', id);
+    submit.disabled = true;
+
+    try {
+      const response = await fetch(form.action, {method: 'POST', body: data});
+      const result = await response.json();
+
+      if (!response.ok) {
+        message(result.message, true);
+        return null;
+      }
+
+      return result;
+    } catch {
+      message('요청 결과를 확인할 수 없습니다. 다시 시도해 주세요.', true);
+      return null;
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  digits.forEach((input, index) => {
     input.addEventListener('input', () => {
-      input.value = input.value.replace(/[^0-9]/g, '').slice(-1);
-      input.setAttribute('aria-invalid', 'false');
-      if (input.value && i < 3) digits[i + 1].focus();
+      input.value = input.value.replace(/[^0-9]/g, '').slice(0, 1);
+      message('');
+      if (input.value) digits[index + 1]?.focus();
     });
- 
+
     input.addEventListener('focus', () => input.select());
- 
+
     input.addEventListener('keydown', event => {
-      if (event.key === 'Backspace' && !input.value && i > 0) digits[i - 1].focus();
-      if (event.key === 'ArrowLeft' && i > 0) { event.preventDefault(); digits[i - 1].focus(); }
-      if (event.key === 'ArrowRight' && i < 3) { event.preventDefault(); digits[i + 1].focus(); }
+      if (event.key === 'Backspace' && !input.value) {
+        digits[index - 1]?.focus();
+      }
+
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        digits[index + (event.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+      }
     });
- 
+
     input.addEventListener('paste', event => {
       event.preventDefault();
-      const text = event.clipboardData.getData('text').replace(/[^0-9]/g, '').slice(0, 4);
-      if (!text) return;
-      const start = text.length === 4 ? 0 : i;
-      [...text].forEach((char, n) => { if (digits[start + n]) digits[start + n].value = char; });
-      digits[Math.min(start + text.length, 3)].focus();
+      const pasted = (event.clipboardData?.getData('text') ?? '').trim();
+      if (!/^[0-9]{1,4}$/.test(pasted)) return;
+
+      const start = pasted.length === digits.length ? 0 : index;
+      const values = pasted.slice(0, digits.length - start);
+
+      [...values].forEach((value, offset) => {
+        digits[start + offset].value = value;
+      });
+
+      digits[Math.min(start + values.length, digits.length - 1)].focus();
+      message('');
     });
   });
- 
-  function confirm(card, button) {
-    pending = card; opener = button;
-    document.getElementById('pickup-dialog-description').textContent = card.querySelector('h2').textContent + ' · ' + card.querySelector('.reservation-info p').textContent;
+
+  filters.forEach(button => button.addEventListener('click', () => {
+    filter = button.dataset.filter;
+    render();
+  }));
+
+  clearSelection.addEventListener('click', () => {
+    select(null);
+    message('');
+    digits[0].focus();
+  });
+
+  root.addEventListener('click', event => {
+    const button = event.target.closest('.complete-pickup');
+    if (!button || submit.disabled) return;
+
+    select(button.closest('.reservation-card'));
+    message('');
+    digits[0].focus();
+    digits[0].select();
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+
+    const code = digits.map(input => input.value).join('');
+    message('');
+    const result = await pickup('verify', selected?.dataset.id ?? '', code);
+    if (!result) return;
+
+    const card = cards.find(item => item.dataset.id === result.id);
+    if (!card || card.dataset.status !== 'waiting') {
+      message('예약 목록이 변경되었습니다. 새로고침해 주세요.', true);
+      return;
+    }
+
+    pending = {card, code};
+    const details = ['.reservation-number', 'h2', '.reservation-buyer', 'strong'];
+    document.getElementById('pickup-dialog-description').textContent =
+      details.map(selector => card.querySelector(selector).textContent).join(' · ');
+
+    dialogError.hidden = true;
     dialog.returnValue = '';
     dialog.showModal();
-  }
- 
-  document.getElementById('pickup-code-form').addEventListener('submit', event => {
-    event.preventDefault();
-    const code = digits.map(input => input.value).join('');
- 
-    if (!/^\d{4}$/.test(code)) { message('픽업 코드 4자리를 모두 입력해 주세요.', true); digits.find(input => !input.value)?.focus(); return; }
- 
-    const matches = cards.filter(card => card.dataset.code === code);
-    if (matches.length !== 1) { message('일치하는 예약을 찾을 수 없습니다. 코드를 다시 확인해 주세요.', true); return; }
- 
-    const card = matches[0];
-    if (card.dataset.status !== 'waiting') { message(card.dataset.status === 'completed' ? '이미 픽업 완료된 예약입니다.' : '취소된 예약입니다.', true); return; }
- 
-    confirm(card, event.submitter);
   });
- 
-  root.addEventListener('click', event => { const button = event.target.closest('.complete-pickup'); if (button) confirm(button.closest('.reservation-card'), button); });
- 
-  dialog.addEventListener('close', () => {
-    if (dialog.returnValue === 'complete' && pending && pending.dataset.status === 'waiting') {
-      pending.dataset.status = 'completed';
-      pending.querySelector('.reservation-state').textContent = '픽업 완료';
-      pending.querySelector('.reservation-soon')?.remove();
-      pending.querySelector('.complete-pickup')?.remove();
-      digits.forEach(input => { input.value = ''; });
-      message(pending.querySelector('h2').textContent + ' 픽업을 완료했습니다.');
-      render();
-    }
- 
-    if (opener?.isConnected && !opener.closest('[hidden]')) opener.focus();
-    else digits[0].focus();
+
+  dialog.addEventListener('close', async () => {
+    const verified = pending;
     pending = null;
+    if (!verified || dialog.returnValue !== 'complete') return;
+
+    const {card, code} = verified;
+    const result = await pickup('complete', card.dataset.id, code);
+
+    if (!result) {
+      pending = verified;
+      dialogError.textContent = feedback.textContent;
+      dialogError.hidden = false;
+      dialog.returnValue = '';
+      dialog.showModal();
+      return;
+    }
+
+    card.dataset.status = result.status;
+    card.querySelector('.reservation-state').textContent = '픽업 완료';
+    card.querySelector('.complete-pickup')?.remove();
+    digits.forEach(input => { input.value = ''; });
+    select(null);
+    message(result.message);
+    render();
+    digits[0].focus();
   });
- 
+
   render();
 });
