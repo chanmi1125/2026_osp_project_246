@@ -213,7 +213,12 @@
     Write a review
   </a>
 
-  <div class="detail-reservation">
+  <form class="detail-reservation" method="post" action="{{ url_for('reserve', name=product.name) }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="qty" id="reserve-qty-input" value="1">
+    {% with messages = get_flashed_messages() %}
+    {% if messages %}<p class="reserve-error" role="alert">{{ messages[0] }}</p>{% endif %}
+    {% endwith %}
     {% if product.status == "판매중" and product.quantity > 0 %}
     <div class="reserve-qty">
       <span class="reserve-qty-label" id="reserve-qty-label">수량</span>
@@ -231,16 +236,10 @@
     <p class="reserve-qty-help">최대 {{ product.quantity }}개까지 예약할 수 있어요</p>
     {% endif %}
     <button
-      type="button"
+      type="submit"
       class="btn btn-primary reserve-button"
-      data-product-id="{{ product.id }}"
       data-price="{{ product.price }}"
       data-max="{{ product.quantity }}"
-      data-done-url="{{ url_for('reserve_done') }}"
-      data-discount="{{ ('마감 할인' if product.discount_type == 'closing' else '이화인 할인') ~ ' ' ~ product.discount_rate ~ '%' }}"
-      data-pickup="{{ product.pickup_time }}"
-      data-store="{{ product.store_name }}"
-      data-address="{{ product.address }}"
       {% if product.status != "판매중" or product.quantity <= 0 %}
         disabled
       {% endif %}
@@ -251,7 +250,7 @@
         예약 불가
       {% endif %}
     </button>
-  </div>
+  </form>
 
 </section>
 

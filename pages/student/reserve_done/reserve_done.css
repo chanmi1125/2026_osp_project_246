@@ -33,7 +33,7 @@
 .notice-warn .notice-icon { background: var(--coral); }
 
 .product { display: flex; align-items: center; gap: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--divider); }
-.product-thumb { flex: none; width: 56px; height: 56px; border-radius: 10px; background: #F3E3C8; }
+.product-thumb { flex: none; width: 56px; height: 56px; border-radius: 10px; background: #F3E3C8; object-fit: cover; }
 .product-name { font-size: 15px; }
 .product-meta { margin-top: 4px; font-size: 12px; color: var(--sub); }
 

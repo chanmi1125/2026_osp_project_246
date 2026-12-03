@@ -1,0 +1,100 @@
+{% extends "core/base.html" %}
+
+{% block title %}아이디 · 비밀번호 찾기{% endblock %}
+
+{% block css %}
+<link rel="stylesheet" href="{{ url_for('static', filename='common/find/find.css') }}">
+{% endblock %}
+
+{% block page_title %}
+<div class="page-title"><a href="{{ url_for('login') }}" aria-label="로그인으로">&lsaquo;</a> 아이디 · 비밀번호 찾기</div>
+{% endblock %}
+
+{% block content %}
+<div class="find" data-tab="{{ tab }}">
+  <div class="find-tabs" role="tablist">
+    <button type="button" class="find-tab" role="tab" data-tab="id">아이디 찾기</button>
+    <button type="button" class="find-tab" role="tab" data-tab="pw">비밀번호 찾기</button>
+  </div>
+
+  <section class="find-panel" data-panel="id">
+    {% if found_ids %}
+    <div class="find-result">
+      <p class="find-result-label">가입된 아이디</p>
+      {% for masked in found_ids %}
+      <p class="find-result-id">{{ masked }}</p>
+      {% endfor %}
+      <a class="find-submit" href="{{ url_for('login') }}">로그인하러 가기</a>
+    </div>
+    {% else %}
+    <form class="find-form" method="post" action="{{ url_for('find_id') }}" novalidate>
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <p class="find-guide">가입할 때 입력한 이메일을 적어 주세요.<br>학생 회원은 이화 메일(@ewha.ac.kr) 전체를 입력해요.</p>
+      <div class="field">
+        <label class="field-label" for="find-email">이메일</label>
+        <input class="field-input" id="find-email" name="email" type="email"
+               value="{{ form.email if tab == 'id' else '' }}" placeholder="예) ewha@ewha.ac.kr" required>
+      </div>
+      {% if tab == 'id' and error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+      <button type="submit" class="find-submit">아이디 찾기</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="find-panel" data-panel="pw">
+    {% if reset_done %}
+    <div class="find-result">
+      <p class="find-result-label">비밀번호를 바꿨어요</p>
+      <p class="find-guide">새 비밀번호로 다시 로그인해 주세요.</p>
+      <a class="find-submit" href="{{ url_for('login') }}">로그인하러 가기</a>
+    </div>
+    {% else %}
+    <form class="find-form" id="reset-form" method="post" action="{{ url_for('reset_password') }}" novalidate>
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <p class="find-guide">가입 이메일로 받은 인증번호를 입력하면 새 비밀번호를 정할 수 있어요.<br>비밀번호는 암호화되어 저장돼서, 기존 비밀번호 대신 새로 정해요.</p>
+      <div class="field">
+        <label class="field-label" for="reset-id">아이디</label>
+        <input class="field-input" id="reset-id" name="user_id" type="text"
+               value="{{ form.user_id if tab == 'pw' else '' }}" placeholder="아이디를 입력하세요" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label class="field-label" for="reset-email">이메일</label>
+        <div class="field-row">
+          <input class="field-input" id="reset-email" name="email" type="email"
+                 value="{{ form.email if tab == 'pw' else '' }}" placeholder="가입할 때 입력한 이메일" required>
+          <button type="button" class="btn-side" id="send-code" data-url="{{ url_for('send_reset_code') }}">인증번호 받기</button>
+        </div>
+        <p class="field-msg" id="code-msg" hidden></p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="reset-code">인증번호</label>
+        <input class="field-input" id="reset-code" name="code" type="text" inputmode="numeric"
+               maxlength="6" placeholder="메일로 받은 6자리 숫자" autocomplete="one-time-code" required>
+      </div>
+      <div class="field">
+        <label class="field-label" for="reset-pw">새 비밀번호</label>
+        <input class="field-input" id="reset-pw" name="password" type="password"
+               placeholder="새 비밀번호를 입력하세요" autocomplete="new-password" required>
+        <p class="field-help">영문, 숫자 포함 8자 이상</p>
+      </div>
+      <div class="field">
+        <label class="field-label" for="reset-pw2">새 비밀번호 확인</label>
+        <input class="field-input" id="reset-pw2" name="password_confirm" type="password"
+               placeholder="새 비밀번호를 한 번 더 입력하세요" autocomplete="new-password" required>
+      </div>
+      <p class="form-error" id="reset-error" role="alert" {% if not (tab == 'pw' and error) %}hidden{% endif %}>{{ error if tab == 'pw' }}</p>
+      <button type="submit" class="find-submit">비밀번호 바꾸기</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <p class="find-foot">
+    비밀번호가 기억나셨나요?
+    <a href="{{ url_for('login') }}">로그인하기</a>
+  </p>
+</div>
+{% endblock %}
+
+{% block js %}
+<script src="{{ url_for('static', filename='common/find/find.js') }}"></script>
+{% endblock %}

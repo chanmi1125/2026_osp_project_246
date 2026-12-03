@@ -115,5 +115,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  const termsDialog = document.getElementById('terms-dialog');
+  const agree = document.getElementById('su-agree');
+
+  document.getElementById('terms-open').addEventListener('click', () => {
+    termsDialog.showModal();
+  });
+  document.getElementById('terms-close').addEventListener('click', () => {
+    termsDialog.close();
+  });
+  document.getElementById('terms-agree').addEventListener('click', () => {
+    agree.checked = true;
+    termsDialog.close();
+  });
+  termsDialog.addEventListener('click', (e) => {
+    if (e.target === termsDialog) termsDialog.close();
+  });
+
   switchType('student');
 });

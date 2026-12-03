@@ -2,6 +2,7 @@ import pyrebase
 import json
 import hmac
 import re
+from urllib.parse import quote
 from pathlib import Path
 
 class DBhandler:
@@ -9,6 +10,9 @@ class DBhandler:
         config_path = Path(__file__).resolve().parent / 'authentication' / 'firebase_auth.json'
         with config_path.open(encoding='utf-8') as f:
             config = json.load(f)
+        key_path = config_path.with_name("serviceAccountKey.json")
+        if key_path.is_file():
+            config.setdefault("serviceAccount", str(key_path))
         self.firebase = pyrebase.initialize_app(config)
 
     @property
@@ -55,6 +59,69 @@ class DBhandler:
         """Read one review without changing the stored schema."""
         return self.db.child("review").child(review_id).get().val()
 
+    def insert_reservation(self, reservation_info):
+        """reservation 노드 아래에 push()로 저장하고 자동 생성된 키를 돌려줌"""
+        return self.db.child("reservation").push(reservation_info)["name"]
+
+    def get_reservation(self, reservation_id):
+        """예약 하나 조회. 없으면 None"""
+        return self.db.child("reservation").child(reservation_id).get().val()
+
+    def get_owner_reservations(self, seller_id):
+        """서버에서 로그인한 사장님의 예약만 골라 반환한다."""
+        rows = self.db.child("reservation").get().val() or {}
+        if not isinstance(rows, dict):
+            return {}
+        return {
+            key: row for key, row in sorted(rows.items(), reverse=True)
+            if isinstance(row, dict) and row.get("seller_id") == seller_id
+        }
+
+    def complete_owner_pickup(self, reservation_id, seller_id, code):
+        """예약을 읽은 시점의 ETag가 일치할 때만 완료 상태를 저장한다."""
+        database = self.db
+        url = f"{database.database_url.rstrip('/')}/reservation/{quote(reservation_id, safe='')}.json"
+        headers = database.build_headers()
+
+        for _ in range(3):
+            current = database.requests.get(
+                url, headers={**headers, "X-Firebase-ETag": "true"}, timeout=8,
+            )
+            current.raise_for_status()
+            reservation = current.json()
+            if (
+                not isinstance(reservation, dict)
+                or reservation.get("seller_id") != seller_id
+                or reservation.get("code") != code
+            ):
+                return "missing"
+            if reservation.get("status") == "completed":
+                return "completed"
+            if reservation.get("status") != "waiting":
+                return "closed"
+            etag = current.headers.get("ETag")
+            if not etag:
+                raise ValueError("Firebase reservation response did not include an ETag")
+
+            response = database.requests.put(
+                url,
+                headers={**headers, "if-match": etag},
+                json={**reservation, "status": "completed", "completed_at": {".sv": "timestamp"}},
+                timeout=8,
+            )
+            if response.status_code != 412:
+                response.raise_for_status()
+                return "completed"
+
+        return "conflict"
+
+    def update_item_stock(self, name, quantity):
+        """남은 수량을 바꾸고, 0개가 되면 판매완료로 바꿈"""
+        update = {"quantity": quantity}
+        if quantity <= 0:
+            update["status"] = "sold_out"
+        self.db.child("item").child(name).update(update)
+
     def get_user(self, user_id):
         """user/아이디 정보. 없으면 None"""
         return self.db.child("user").child(user_id).get().val()
@@ -86,6 +153,32 @@ class DBhandler:
 
         self.db.child("user").child(user_id).set(user_info)
         return True
+
+    def find_user_ids_by_email(self, email):
+        """이 이메일로 가입한 아이디 목록 (대소문자 구분 없음)"""
+        users = self.db.child("user").get().val() or {}
+        email = email.strip().lower()
+        return [
+            user_id for user_id, info in users.items()
+            if isinstance(info, dict) and str(info.get("email", "")).lower() == email
+        ]
+
+    def save_reset_code(self, user_id, info):
+        """비밀번호 찾기 인증번호 정보를 reset_code/아이디 에 저장"""
+        self.db.child("reset_code").child(user_id).set(info)
+
+    def get_reset_code(self, user_id):
+        return self.db.child("reset_code").child(user_id).get().val()
+
+    def update_reset_code(self, user_id, info):
+        self.db.child("reset_code").child(user_id).update(info)
+
+    def delete_reset_code(self, user_id):
+        self.db.child("reset_code").child(user_id).remove()
+
+    def update_password(self, user_id, pw_hash):
+        """user/아이디의 비밀번호 해시만 바꿈"""
+        self.db.child("user").child(user_id).update({"pw": pw_hash})
 
     def authenticate_user(self, user_id, pw_hash):
         """Firebase user/<아이디>의 기존 해시를 확인하고 최소 회원 정보만 반환."""
