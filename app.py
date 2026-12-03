@@ -1,15 +1,29 @@
 import hashlib
 import hmac
+import json
 import os
+import re
 import secrets
+import requests
+import smtplib
+import time
 from datetime import datetime, timedelta
+
+from oauth2client.client import Error as CredentialError
+from requests import RequestException
 
 from flask import Flask, render_template, redirect, url_for, request, flash, jsonify, session, abort
 
 from database import DBhandler
 from werkzeug.utils import secure_filename
+from werkzeug.exceptions import HTTPException
+from email.message import EmailMessage
 from pathlib import Path
 from uuid import uuid4
+from functools import lru_cache 
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 app = Flask(__name__, template_folder="pages", static_folder="pages", static_url_path="/pages")
 app.config.update(
@@ -133,7 +147,189 @@ def check_id():
     return jsonify(available=DB.user_duplicate_check(user_id))
 
 
+PASSWORD_RULE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,}$")
+
+
+def mask_id(user_id):
+    """아이디 앞 3글자만 보여 주고 나머지는 *로 가림"""
+    shown = 3 if len(user_id) > 4 else 2
+    return user_id[:shown] + "*" * (len(user_id) - shown)
+
+
+RESET_CODE_TTL = 5 * 60      # 인증번호 유효 시간(초)
+RESET_CODE_RESEND = 60       # 다시 보내기까지 기다리는 시간(초)
+RESET_CODE_MAX_TRIES = 5     # 틀릴 수 있는 횟수
+MAIL_CONFIG = Path(__file__).resolve().parent / "authentication" / "mail_auth.json"
+
+
+def send_mail(to, subject, body):
+    """authentication/mail_auth.json 의 Gmail 계정으로 메일 보내기"""
+    with MAIL_CONFIG.open(encoding="utf-8") as f:
+        config = json.load(f)
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = f"{config.get('sender_name', '이화픽')} <{config['sender']}>"
+    message["To"] = to
+    message.set_content(body)
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=10) as smtp:
+        smtp.login(config["sender"], config["app_password"].replace(" ", ""))
+        smtp.send_message(message)
+
+
+def hash_code(code, salt):
+    return hashlib.sha256((salt + code).encode("utf-8")).hexdigest()
+
+
+def matching_user(user_id, email):
+    """아이디와 이메일이 같은 회원이면 회원 정보, 아니면 None"""
+    if not DB.valid_key(user_id):
+        return None
+    user = DB.get_user(user_id)
+    if isinstance(user, dict) and str(user.get("email", "")).lower() == email.lower():
+        return user
+    return None
+
+
+def render_find(tab="id", status=200, **context):
+    context.setdefault("form", {})
+    return render_template("common/find/find.html", tab=tab, **context), status
+
+
+@app.route("/find")
+def find_account():
+    tab = "pw" if request.args.get("tab") == "pw" else "id"
+    return render_find(tab)
+
+
+@app.route("/find/id", methods=["POST"])
+def find_id():
+    form = {"email": request.form.get("email", "").strip()}
+    if not valid_csrf_token():
+        return render_find("id", 400, form=form, error="화면이 만료됐습니다. 다시 시도해 주세요.")
+    if not form["email"]:
+        return render_find("id", form=form, error="이메일을 입력해 주세요.")
+    try:
+        user_ids = DB.find_user_ids_by_email(form["email"])
+    except Exception as error:
+        app.logger.error("Firebase 아이디 찾기 실패 (%s)", type(error).__name__)
+        return render_find("id", 503, form=form, error="서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    if not user_ids:
+        return render_find("id", form=form, error="이 이메일로 가입된 아이디가 없어요.")
+    return render_find("id", found_ids=[mask_id(user_id) for user_id in user_ids])
+
+
+@app.route("/find/password/code", methods=["POST"])
+def send_reset_code():
+    user_id = request.form.get("user_id", "").strip()
+    email = request.form.get("email", "").strip()
+    if not valid_csrf_token():
+        return jsonify(error="화면이 만료됐습니다. 새로고침해 주세요."), 400
+    if not (user_id and email):
+        return jsonify(error="아이디와 이메일을 입력해 주세요."), 400
+    try:
+        user = matching_user(user_id, email)
+        if user is None:
+            return jsonify(error="아이디 또는 이메일이 맞지 않아요."), 400
+
+        saved = DB.get_reset_code(user_id)
+        now = time.time()
+        if isinstance(saved, dict) and now - saved.get("sent_at", 0) < RESET_CODE_RESEND:
+            wait = int(RESET_CODE_RESEND - (now - saved.get("sent_at", 0))) + 1
+            return jsonify(error=f"{wait}초 뒤에 다시 요청해 주세요."), 429
+
+        code = f"{secrets.randbelow(1000000):06d}"
+        salt = secrets.token_hex(8)
+        DB.save_reset_code(user_id, {
+            "code_hash": hash_code(code, salt),
+            "salt": salt,
+            "sent_at": now,
+            "expires_at": now + RESET_CODE_TTL,
+            "tries": 0,
+        })
+    except Exception as error:
+        app.logger.error("Firebase 인증번호 저장 실패 (%s)", type(error).__name__)
+        return jsonify(error="서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."), 503
+
+    try:
+        send_mail(
+            user["email"],
+            "[이화픽] 비밀번호 찾기 인증번호",
+            f"안녕하세요, 이화픽입니다.\n\n"
+            f"비밀번호 찾기 인증번호는 [{code}] 입니다.\n"
+            f"{RESET_CODE_TTL // 60}분 안에 입력해 주세요.\n\n"
+            f"본인이 요청하지 않았다면 이 메일은 무시해 주세요.",
+        )
+    except Exception as error:
+        app.logger.error("인증 메일 발송 실패 (%s)", type(error).__name__)
+        DB.delete_reset_code(user_id)
+        return jsonify(error="메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요."), 503
+
+    return jsonify(message=f"인증번호를 보냈어요. {RESET_CODE_TTL // 60}분 안에 입력해 주세요.")
+
+
+def check_reset_code(user_id, code):
+    """맞으면 None, 틀리면 화면에 보여 줄 오류 문장"""
+    saved = DB.get_reset_code(user_id)
+    if not isinstance(saved, dict) or time.time() > saved.get("expires_at", 0):
+        return "인증번호를 먼저 받아 주세요. (유효 시간이 지났다면 다시 받아 주세요)"
+    if not re.fullmatch(r"\d{6}", code):
+        return "인증번호 6자리를 입력해 주세요."
+    if not hmac.compare_digest(saved.get("code_hash", ""), hash_code(code, saved.get("salt", ""))):
+        tries = saved.get("tries", 0) + 1
+        if tries >= RESET_CODE_MAX_TRIES:
+            DB.delete_reset_code(user_id)
+            return "인증번호를 여러 번 틀렸어요. 인증번호를 다시 받아 주세요."
+        DB.update_reset_code(user_id, {"tries": tries})
+        return f"인증번호가 맞지 않아요. ({tries}/{RESET_CODE_MAX_TRIES})"
+    return None
+
+
+@app.route("/find/password", methods=["POST"])
+def reset_password():
+    form = {
+        "user_id": request.form.get("user_id", "").strip(),
+        "email": request.form.get("email", "").strip(),
+    }
+    password = request.form.get("password", "")
+    if not valid_csrf_token():
+        return render_find("pw", 400, form=form, error="화면이 만료됐습니다. 다시 시도해 주세요.")
+    if not (form["user_id"] and form["email"] and password):
+        return render_find("pw", form=form, error="모든 칸을 입력해 주세요.")
+    if not PASSWORD_RULE.match(password):
+        return render_find("pw", form=form, error="비밀번호는 영문, 숫자 포함 8자 이상이어야 해요.")
+    if password != request.form.get("password_confirm", ""):
+        return render_find("pw", form=form, error="새 비밀번호가 서로 달라요.")
+    try:
+        if matching_user(form["user_id"], form["email"]) is None:
+            return render_find("pw", form=form, error="아이디 또는 이메일이 맞지 않아요.")
+        code_error = check_reset_code(form["user_id"], request.form.get("code", "").strip())
+        if code_error:
+            return render_find("pw", form=form, error=code_error)
+        pw_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+        DB.update_password(form["user_id"], pw_hash)
+        DB.delete_reset_code(form["user_id"])
+    except Exception as error:
+        app.logger.error("Firebase 비밀번호 변경 실패 (%s)", type(error).__name__)
+        return render_find("pw", 503, form=form, error="서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    return render_find("pw", reset_done=True)
+
+
 ITEMS_PER_PAGE = 4
+
+@lru_cache(maxsize=256)
+def geocode_store_address(address, api_key):
+    response = requests.get(
+        "https://dapi.kakao.com/v2/local/search/address.json",
+        params={"query": address},
+        headers={"Authorization": f"KakaoAK {api_key}"},
+        timeout=2,
+    )
+    response.raise_for_status()
+
+    matches = response.json()["documents"]
+    if matches:
+        return float(matches[0]["y"]), float(matches[0]["x"])
+    return None
 
 
 @app.route("/products")
@@ -153,13 +349,26 @@ def product_list():
     start = (page - 1) * ITEMS_PER_PAGE
     page_items = items[start:start + ITEMS_PER_PAGE]
 
-    store_names = {}
+    stores = {}
+    api_key = os.environ.get("KAKAO_REST_API_KEY")
     products = []
+
     for name, info in page_items:
         seller_id = info.get("seller_id", "")
-        if seller_id not in store_names:
-            seller = DB.get_user(seller_id) or {}
-            store_names[seller_id] = seller.get("store_name", seller_id)
+        if seller_id not in stores:
+            seller = (DB.get_user(seller_id) or {}) if seller_id else {}
+            address = (seller.get("store_address") or "").strip()
+            coordinates = None
+
+            if address and api_key:
+                try:
+                    coordinates = geocode_store_address(address, api_key)
+                except (requests.RequestException, KeyError, ValueError, TypeError):
+                    app.logger.warning("가게 주소를 좌표로 변환하지 못했습니다.")
+
+            stores[seller_id] = (seller.get("store_name") or seller_id, coordinates)
+
+        store_name, coordinates = stores[seller_id]
         price = info.get("price", 0)
         rate = info.get("discount_rate", 0)
         products.append({
@@ -169,7 +378,8 @@ def product_list():
             "category": info.get("category"),
             "discount_rate": rate,
             "price": price * (100 - rate) // 100,
-            "store_name": store_names[seller_id],
+            "store_name": store_name,
+            "coordinates": coordinates,
         })
 
     return render_template("student/product_list/product_list.html",
@@ -458,53 +668,78 @@ def review_view(review_id, info):
 @app.route("/reviews/<review_id>")
 @app.route("/view_review_detail/<review_id>", endpoint="view_review_detail")
 def review_detail(review_id):
-    if (any(char in review_id for char in '.#$[]/')
-            or any(ord(char) < 32 or ord(char) == 127 for char in review_id)
-            or len(review_id.encode("utf-8")) > 768):
+    if not DB.valid_key(review_id):
         abort(404)
+
     try:
         info = DB.get_review_by_id(review_id)
     except Exception:
         app.logger.exception("Firebase review detail lookup failed")
         abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    template = "student/review_detail/review_detail.html"
     if not isinstance(info, dict) or not info:
-        return render_template("student/review_detail/review_detail.html", review=None), 404
+              return render_template("student/review_detail/review_detail.html", review=None), 404
 
     review = review_view(review_id, info)
+
     writer = info.get("writer")
-    writer = writer if isinstance(writer, str) and writer.strip() else "작성자 정보 없음"
     created_at = info.get("created_at")
     created_at = created_at if isinstance(created_at, str) else ""
+
     raw_photos = info.get("img_path") or info.get("photo") or info.get("image") or []
     raw_photos = raw_photos if isinstance(raw_photos, list) else [raw_photos]
-    photos = [review_view(review_id, {"img_path": photo})["image_url"] for photo in raw_photos]
-    photos = [photo for photo in photos if photo]
-
-    item = None
-    store_name = "가게 정보 없음"
-    product_name = info.get("product_name") or info.get("product")
-    try:
-        if DB.valid_key(product_name):
-            item = DB.get_item(product_name)
-            item = item if isinstance(item, dict) else None
-            seller_id = item.get("seller_id") if item else None
-            if DB.valid_key(seller_id):
-                seller = DB.get_user(seller_id)
-                if isinstance(seller, dict):
-                    store_name = seller.get("store_name") or store_name
-    except Exception:
-        app.logger.exception("Firebase review product lookup failed")
+    photos = [
+        review_view(review_id, {"img_path": photo})["image_url"]
+        for photo in raw_photos
+    ]
 
     review.update({
-        "writer": writer,
+        "writer": writer if isinstance(writer, str) and writer.strip() else "작성자 정보 없음",
         "created_at": created_at,
-        "date": created_at[:10].replace("-", ".") if created_at else "",
-        "photos": photos,
-        "store_name": store_name,
-        "product_exists": item is not None,
-        "product_image": review_view(review_id, {"img_path": item.get("img_path")})["image_url"] if item else None,
-        "address": item.get("address") if item else None,
+        "date": created_at[:10].replace("-", "."),
+        "photos": [photo for photo in photos if photo],
+        "store_name": "가게 정보 없음",
+        "product_exists": False,
+        "product_image": None,
+        "address": "",
     })
+
+    product_name = info.get("product_name") or info.get("product")
+    if DB.valid_key(product_name):
+        try:
+            product = DB.get_item(product_name)
+        except Exception:
+            app.logger.exception("Firebase review product lookup failed")
+            product = None
+
+        if isinstance(product, dict) and product:
+            review["product"] = product_name
+            review["product_exists"] = True
+            review["address"] = product.get("address", "")
+
+            image = product.get("img_path")
+            if isinstance(image, list):
+                image = next(
+                    (path for path in image if isinstance(path, str) and path.strip()),
+                    None,
+                )
+            if isinstance(image, str) and image.strip():
+                review["product_image"] = review_view(
+                    review_id, {"img_path": image}
+                )["image_url"]
+
+            seller_id = product.get("seller_id")
+            if DB.valid_key(seller_id):
+                try:
+                    seller = DB.get_user(seller_id)
+                except Exception:
+                    app.logger.exception("Firebase review seller lookup failed")
+                    seller = None
+
+                if isinstance(seller, dict) and seller.get("store_name"):
+                    review["store_name"] = seller["store_name"]
+
     return render_template("student/review_detail/review_detail.html", review=review)
 
 
@@ -595,12 +830,175 @@ def product_register():
 
 @app.route("/owner/reservations")
 def owner_reservations():
-    return render_template("owner/reservations/reservations.html")
+    if not session.get("id"):
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+
+    try:
+        rows = DB.get_owner_reservations(session["id"])
+    except (RequestException, CredentialError, ValueError):
+        app.logger.warning("Could not load owner reservations")
+        return render_template(
+            "owner/reservations/reservations.html", reservations=[],
+            load_error="예약을 불러오지 못했습니다. 새로고침해 주세요.",
+        ), 503
+
+    reservations = [
+        {
+            "id": key,
+            "number": row.get("reservation_no", key),
+            "product": row.get("product_name", ""),
+            "image": row.get("image"),
+            "price": row.get("total_price", 0),
+            "buyer": row.get("buyer_id", ""),
+            "quantity": row.get("quantity", 1),
+            "pickup_start": row.get("pickup_start", ""),
+            "pickup_end": row.get("pickup_end", ""),
+            "status": row["status"],
+        }
+        for key, row in rows.items()
+        if row.get("status") in ("waiting", "completed", "cancelled")
+    ]
+    return render_template("owner/reservations/reservations.html", reservations=reservations)
+
+
+@app.post("/owner/reservations/pickup")
+def owner_pickup():
+    seller_id = session.get("id")
+    if not seller_id:
+        return jsonify(message="다시 로그인해 주세요."), 401
+    if session.get("user_type") != "owner":
+        return jsonify(message="사장님 계정으로 이용해 주세요."), 403
+    if not valid_csrf_token():
+        return jsonify(message="화면을 새로고침한 뒤 다시 시도해 주세요."), 400
+
+    code = request.form.get("code", "")
+    if not re.fullmatch(r"[0-9]{4}", code):
+        return jsonify(message="픽업 코드 숫자 4자리를 입력해 주세요."), 400
+    action = request.form.get("action")
+    reservation_id = request.form.get("reservation_id", "")
+    if action not in ("verify", "complete") or (
+        (reservation_id or action == "complete") and not DB.valid_key(reservation_id)
+    ):
+        return jsonify(message="예약을 다시 선택해 주세요."), 400
+
+    try:
+        if action == "complete":
+            result = DB.complete_owner_pickup(reservation_id, seller_id, code)
+            if result == "completed":
+                return jsonify(id=reservation_id, status="completed", message="픽업이 완료되었습니다.")
+            if result == "conflict":
+                return jsonify(message="예약 정보가 변경되었습니다. 다시 확인해 주세요."), 409
+            if result == "closed":
+                return jsonify(message="픽업 대기 상태인 예약만 완료할 수 있습니다."), 409
+        elif reservation_id:
+            row = DB.get_reservation(reservation_id)
+            if isinstance(row, dict) and row.get("seller_id") == seller_id and row.get("code") == code:
+                if row.get("status") != "waiting":
+                    return jsonify(message="픽업 대기 상태인 예약만 확인할 수 있습니다."), 409
+                return jsonify(id=reservation_id)
+        else:
+            matches = [
+                key for key, row in DB.get_owner_reservations(seller_id).items()
+                if row.get("status") == "waiting" and row.get("code") == code
+            ]
+            if len(matches) == 1:
+                return jsonify(id=matches[0])
+            if matches:
+                return jsonify(message="같은 코드의 예약이 여러 건입니다. 예약 번호를 대조한 뒤 해당 카드에서 코드를 확인해 주세요."), 409
+    except (RequestException, CredentialError, ValueError):
+        app.logger.warning("Could not process pickup request")
+        return jsonify(message="예약 서버에 연결할 수 없습니다. 잠시 후 다시 확인해 주세요."), 503
+
+    return jsonify(message="코드와 일치하는 픽업 대기 예약이 없습니다."), 404
 
 
 @app.route("/owner/reviews")
 def owner_reviews():
-    return render_template("owner/reviews/reviews.html")
+    if not session.get("id"):
+        flash("로그인 후 이용할 수 있어요.", "error")
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+
+    try:
+        items = DB.get_items()
+        stored_reviews = DB.get_reviews()
+    except Exception:
+        app.logger.exception("Firebase owner review lookup failed")
+        abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    owner_id = session["id"]
+    owned_products = {name for name, item in items.items()
+                      if isinstance(item, dict) and item.get("seller_id") == owner_id}
+    reviews = []
+    for review_id, info in stored_reviews.items():
+        if not isinstance(info, dict):
+            continue
+        product_name = info.get("product_name") or info.get("product")
+        if not isinstance(product_name, str) or product_name not in owned_products:
+            continue
+        review = review_view(review_id, info)
+        created_at = info.get("created_at")
+        date_iso = created_at[:10] if isinstance(created_at, str) else ""
+        review.update({
+            "user": info.get("writer") or "알 수 없음",
+            "date_iso": date_iso,
+            "date": date_iso.replace("-", "."),
+            "text": review["body"],
+            "reply": info.get("reply") if isinstance(info.get("reply"), str) else "",
+        })
+        reviews.append(review)
+
+    reviews.sort(key=lambda review: (review["date_iso"], review["id"]), reverse=True)
+    ratings = [review["rating"] for review in reviews if review["rating"] is not None]
+    distribution = {score: ratings.count(score) for score in range(1, 6)}
+    return render_template(
+        "owner/reviews/reviews.html", reviews=reviews,
+        average_rating=sum(ratings) / len(ratings) if ratings else 0,
+        distribution=distribution, rated_count=len(ratings),
+        pending_count=sum(not review["reply"] for review in reviews),
+    )
+
+
+@app.route("/owner/reviews/<review_id>/reply", methods=["POST"])
+def owner_review_reply(review_id):
+    if not session.get("id"):
+        return redirect(url_for("login"))
+    if session.get("user_type") != "owner":
+        abort(403)
+    if not valid_csrf_token():
+        abort(403)
+    if not DB.valid_key(review_id):
+        abort(404)
+
+    reply = request.form.get("reply", "").strip()
+    if not reply or len(reply) > 300:
+        flash("답글은 1자 이상 300자 이하로 입력해 주세요.", "error")
+        return redirect(url_for("owner_reviews"))
+
+    try:
+        review = DB.get_review_by_id(review_id)
+        if not isinstance(review, dict):
+            abort(404)
+        product_name = review.get("product_name") or review.get("product")
+        if not DB.valid_key(product_name):
+            abort(404)
+        product = DB.get_item(product_name)
+        if not isinstance(product, dict) or product.get("seller_id") != session["id"]:
+            abort(404)
+        if review.get("reply"):
+            flash("이미 답글이 등록된 리뷰입니다.", "error")
+            return redirect(url_for("owner_reviews"))
+        DB.set_review_reply(review_id, reply)
+    except HTTPException:
+        raise
+    except Exception:
+        app.logger.exception("Firebase review reply save failed")
+        abort(503, description="답글을 저장할 수 없습니다. 잠시 후 다시 시도해 주세요.")
+    flash("답글을 등록했습니다.", "success")
+    return redirect(url_for("owner_reviews"))
 
 
 @app.route("/owner/mypage")

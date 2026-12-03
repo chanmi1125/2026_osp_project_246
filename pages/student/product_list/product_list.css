@@ -408,4 +408,7 @@
       font-size: 11px;
     }
   }
-  
+
+  .product-location .distance[hidden] {
+  display: none;
+}

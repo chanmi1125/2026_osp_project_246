@@ -1,58 +1,130 @@
 {% extends "core/base.html" %}
+
 {% block title %}리뷰 상세{% endblock %}
+
 {% block css %}
 <link rel="stylesheet" href="{{ url_for('static', filename='student/review_detail/review_detail.css') }}">
 {% endblock %}
-{% block page_title %}<div class="page-title"><a href="{{ url_for('review_list') }}" aria-label="리뷰 목록으로">‹</a> 리뷰 상세</div>{% endblock %}
+
+{% block page_title %}
+<div class="page-title">
+  <a href="{{ url_for('review_list') }}" aria-label="리뷰 목록으로">‹</a>
+  리뷰 상세
+</div>
+{% endblock %}
+
 {% block content %}
 {% if review %}
+{% set writer = review.get('writer') or '익명' %}
+{% set product = review.get('product') or '상품 정보 없음' %}
+{% set image_url = review.get('image_url') %}
+{% set photos = review.get('photos') or ([image_url] if image_url else []) %}
+{% set date = review.get('date') %}
+{% set created_at = review.get('created_at') %}
+{% set store_name = review.get('store_name') %}
+
 <article class="review-detail" aria-labelledby="review-heading">
   <header class="review-heading">
     <div>
       <h1 id="review-heading">{{ review.title }}</h1>
+
       {% if review.rating %}
-      <p class="detail-rating" aria-label="5점 만점에 {{ review.rating }}점"><span aria-hidden="true">{{ '★' * review.rating }}{{ '☆' * (5 - review.rating) }}</span><strong>{{ '%.1f'|format(review.rating) }}</strong></p>
-      {% else %}<p class="detail-rating">별점 정보 없음</p>{% endif %}
-      {% if review.date %}<time datetime="{{ review.created_at }}">{{ review.date }}</time>{% endif %}
+      <p class="detail-rating" aria-label="5점 만점에 {{ review.rating }}점">
+        <span aria-hidden="true">{{ '★' * review.rating }}{{ '☆' * (5 - review.rating) }}</span>
+        <strong>{{ '%.1f'|format(review.rating) }}</strong>
+      </p>
+      {% else %}
+      <p class="detail-rating">별점 정보 없음</p>
+      {% endif %}
+
+      {% if date and created_at %}
+      <time datetime="{{ created_at }}">{{ date }}</time>
+      {% elif date %}
+      <span class="detail-date">{{ date }}</span>
+      {% endif %}
     </div>
-    <div class="detail-author"><span class="author-avatar" aria-hidden="true">{{ review.writer[:1] }}</span><span>{{ review.writer }}</span></div>
+
+    <div class="detail-author">
+      <span class="author-avatar" aria-hidden="true">{{ writer[:1] }}</span>
+      <span>{{ writer }}</span>
+    </div>
   </header>
 
   <p class="detail-body">{{ review.body }}</p>
 
-  {% if review.photos %}
+  {% if photos %}
   <section class="review-gallery" aria-label="리뷰 사진">
-    <button type="button" class="review-main-photo" data-photo="0" aria-label="첫 번째 리뷰 사진 확대"><img src="{{ review.photos[0] }}" alt="{{ review.product }} 리뷰 사진 1"></button>
-    {% if review.photos|length > 1 %}
+    <button type="button" class="review-main-photo" data-photo="0"
+            aria-label="첫 번째 리뷰 사진 확대">
+      <img src="{{ photos[0] }}" alt="{{ product }} 리뷰 사진 1">
+    </button>
+
+    {% if photos|length > 1 %}
     <div class="review-thumbnails">
-      {% for photo in review.photos %}<button type="button" data-photo="{{ loop.index0 }}" aria-label="리뷰 사진 {{ loop.index }} 확대"><img src="{{ photo }}" alt="{{ review.product }} 리뷰 사진 {{ loop.index }}" loading="lazy"></button>{% endfor %}
+      {% for photo in photos %}
+      <button type="button" data-photo="{{ loop.index0 }}"
+              aria-label="리뷰 사진 {{ loop.index }} 확대">
+        <img src="{{ photo }}" alt="{{ product }} 리뷰 사진 {{ loop.index }}" loading="lazy">
+      </button>
+      {% endfor %}
     </div>
     {% endif %}
   </section>
-  {% else %}<div class="detail-photo">사진 없음</div>{% endif %}
+  {% else %}
+  <div class="detail-photo">사진 없음</div>
+  {% endif %}
 
-  {% if review.product_exists %}
-  <a class="detail-product card" href="{{ url_for('product_detail', name=review.product) }}">
-    {% if review.product_image %}<img src="{{ review.product_image }}" alt="{{ review.product }} 상품 사진" onerror="this.hidden=true">{% endif %}
-    <span class="detail-product-text"><span>{{ review.store_name }}</span><strong>{{ review.product }}</strong>{% if review.address %}<small>{{ review.address }}</small>{% endif %}</span>
+  {% if review.get('product_exists') %}
+  <a class="detail-product card" href="{{ url_for('product_detail', name=product) }}">
+    {% if review.get('product_image') %}
+    <img src="{{ review.product_image }}" alt="{{ product }} 상품 사진" onerror="this.hidden=true">
+    {% endif %}
+
+    <span class="detail-product-text">
+      {% if store_name %}<span>{{ store_name }}</span>{% endif %}
+      <strong>{{ product }}</strong>
+      {% if review.get('address') %}<small>{{ review.address }}</small>{% endif %}
+    </span>
+
     <span class="product-chevron" aria-hidden="true">›</span>
   </a>
   {% else %}
-  <div class="detail-product card"><span class="detail-product-text"><span>{{ review.store_name }}</span><strong>{{ review.product }}</strong><small>상품 정보를 찾을 수 없습니다.</small></span></div>
+  <div class="detail-product card">
+    <span class="detail-product-text">
+      {% if store_name %}<span>{{ store_name }}</span>{% endif %}
+      <strong>{{ product }}</strong>
+      <small>상품 정보를 찾을 수 없습니다.</small>
+    </span>
+  </div>
   {% endif %}
 </article>
 
-{% if review.photos %}
+{% if photos %}
 <dialog id="review-photo-dialog" class="review-photo-dialog" aria-labelledby="photo-dialog-title">
-  <div class="photo-dialog-toolbar"><h2 id="photo-dialog-title">리뷰 사진</h2><button type="button" id="photo-close" aria-label="사진 닫기">✕</button></div>
+  <div class="photo-dialog-toolbar">
+    <h2 id="photo-dialog-title">리뷰 사진</h2>
+    <button type="button" id="photo-close" aria-label="사진 닫기">✕</button>
+  </div>
+
   <img id="expanded-review-photo" alt="">
-  <div class="photo-dialog-controls"><button type="button" id="photo-prev" aria-label="이전 사진">‹</button><span id="photo-position" aria-live="polite"></span><button type="button" id="photo-next" aria-label="다음 사진">›</button></div>
+
+  <div class="photo-dialog-controls">
+    <button type="button" id="photo-prev" aria-label="이전 사진">‹</button>
+    <span id="photo-position" aria-live="polite"></span>
+    <button type="button" id="photo-next" aria-label="다음 사진">›</button>
+  </div>
 </dialog>
 {% endif %}
+
 {% else %}
-<section class="review-not-found card"><h1>리뷰를 찾을 수 없습니다</h1><p>삭제되었거나 존재하지 않는 리뷰입니다.</p><a class="btn btn-primary" href="{{ url_for('review_list') }}">리뷰 목록으로</a></section>
+<section class="review-not-found card">
+  <h1>리뷰를 찾을 수 없습니다</h1>
+  <p>삭제되었거나 존재하지 않는 리뷰입니다.</p>
+  <a class="btn btn-primary" href="{{ url_for('review_list') }}">리뷰 목록으로</a>
+</section>
 {% endif %}
 {% endblock %}
+
 {% block js %}
 <script src="{{ url_for('static', filename='student/review_detail/review_detail.js') }}"></script>
 {% endblock %}
