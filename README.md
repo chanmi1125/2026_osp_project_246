@@ -15,6 +15,17 @@ python app.py
 - `authentication/firebase_auth.json` 파일이 있어야 실행돼요. 깃에는 안 올라가니 팀원한테 따로 받아서 넣어 주세요.
 - 이 파일은 절대 깃에 올리면 안 돼요. (`.gitignore`에 `authentication/`이 들어 있어요)
 
+### 비밀번호 찾기 메일 설정
+- 비밀번호 찾기 인증번호는 Gmail로 보내요. `authentication/mail_auth.json` 파일이 있어야 메일이 나가요. (없어도 다른 기능은 정상 동작)
+- 이 파일도 깃에 안 올라가니 팀원한테 따로 받아서 넣어 주세요.
+```json
+{
+  "sender": "보내는 Gmail 주소",
+  "app_password": "Gmail 앱 비밀번호 16자리",
+  "sender_name": "이화픽"
+}
+```
+
 ## 폴더 구조
 ```
 app.py                      # 페이지 주소(라우트)
