@@ -12,6 +12,9 @@
 
 {% block content %}
 <div class="mypage">
+  {% with messages = get_flashed_messages() %}
+  {% if messages %}<p class="mypage-notice" role="status">{{ messages[0] }}</p>{% endif %}
+  {% endwith %}
 
   <section class="card profile-card">
     <div class="profile-row">
@@ -21,8 +24,8 @@
         <path d="M12 46c0-9 7-14 16-14s16 5 16 14z" fill="#56B59B"/>
       </svg>
       <div class="profile-text">
-        <strong>이화인</strong>
-        <span>ewha@ewha.ac.kr</span>
+        <strong>{{ user.get('nickname') or session['id'] }}</strong>
+        <span>{{ user.get('email', '') }}</span>
       </div>
     </div>
     <p class="status-band">
@@ -30,84 +33,86 @@
         <path d="M12 0 0 6l12 6 12-6z"/>
         <path d="M4 8.5V13c0 1.6 3.6 3.2 8 3.2s8-1.6 8-3.2V8.5l-8 4z"/>
       </svg>
-      <b>이화인 인증 완료</b> <span>· 이화여자대학교 학생</span>
+      <b>이화인 인증 완료</b> <span>· {{ session['id'] }}</span>
     </p>
   </section>
 
-  <a class="card pickup-card" href="{{ url_for('product_detail', name='버터 크루아상 세트') }}">
-    <div class="thumb thumb-lg"></div>
+  {% if upcoming %}
+  <a class="card pickup-card" href="{{ url_for('reserve_done', reservation_id=upcoming.id) }}">
+    {% if upcoming.image %}<img class="thumb thumb-lg" src="{{ url_for('static', filename=upcoming.image) }}" alt="">{% else %}<div class="thumb thumb-lg"></div>{% endif %}
     <div class="pickup-text">
       <span class="state-pill">예약 완료</span>
-      <strong>버터 크루아상 세트</strong>
-      <small>카페 이화 · 오늘 18:00–20:00</small>
+      <strong>{{ upcoming.product_name }}</strong>
+      <small>{{ upcoming.store_name }} · {{ upcoming.pickup }}</small>
     </div>
     <div class="pickup-code">
       <span>픽업 코드</span>
-      <b>8153</b>
+      <b>{{ upcoming.code }}</b>
     </div>
   </a>
+  {% endif %}
 
   <section class="tab-card">
     <div class="tabs" role="tablist">
-      <button type="button" class="tab" role="tab" id="tab-reserve" aria-selected="true" aria-controls="panel-reserve">예약 내역 3</button>
-      <button type="button" class="tab" role="tab" id="tab-review" aria-selected="false" aria-controls="panel-review">내가 쓴 후기 <b>3</b></button>
+      <button type="button" class="tab" role="tab" id="tab-reserve" aria-selected="true" aria-controls="panel-reserve">예약 내역 <b>{{ reservations|length }}</b></button>
+      <button type="button" class="tab" role="tab" id="tab-review" aria-selected="false" aria-controls="panel-review">내가 쓴 후기 <b>{{ reviews|length }}</b></button>
+      <button type="button" class="tab" role="tab" id="tab-like" aria-selected="false" aria-controls="panel-like">좋아요 <b>{{ liked|length }}</b></button>
     </div>
 
     <div class="tab-panel" role="tabpanel" id="panel-reserve" aria-labelledby="tab-reserve">
-      <div class="list-row">
-        <div class="thumb"></div>
-        <a class="row-text" href="{{ url_for('product_detail', name='버터 크루아상 세트') }}">
-          <strong>버터 크루아상 세트</strong>
-          <small>카페 이화 · 10/20 (오늘)</small>
+      {% for r in reservations %}
+      <div class="list-row" {% if loop.index > 3 %}hidden{% endif %}>
+        {% if r.image %}<img class="thumb" src="{{ url_for('static', filename=r.image) }}" alt="">{% else %}<div class="thumb"></div>{% endif %}
+        <a class="row-text" href="{{ url_for('reserve_done', reservation_id=r.id) }}">
+          <strong>{{ r.product_name }}</strong>
+          <small>{{ r.store_name }} · {{ r.date }} · {{ r.quantity }}개 · {{ r.status_label }}</small>
         </a>
-        <span class="code-chip"><span>코드</span><b>8153</b></span>
+        {% if r.status == 'waiting' %}
+        <span class="code-chip"><span>코드</span><b>{{ r.code }}</b></span>
+        {% elif r.can_review %}
+        <a class="review-btn" href="{{ url_for('review_write', name=r.product_name) }}">리뷰 쓰기</a>
+        {% elif r.status == 'completed' %}
+        <span class="review-done">픽업 완료</span>
+        {% endif %}
       </div>
-      <div class="list-row">
-        <div class="thumb tone-pink"></div>
-        <a class="row-text" href="{{ url_for('product_detail', name='무화과 크림치즈 바게트') }}">
-          <strong>무화과 크림치즈 바게트</strong>
-          <small>카페 이화 · 10/17 · 픽업 완료</small>
-        </a>
-        <a class="review-btn" href="{{ url_for('review_write') }}">리뷰 쓰기</a>
-      </div>
-      <div class="list-row">
-        <div class="thumb tone-sage"></div>
-        <a class="row-text" href="{{ url_for('product_detail', name='닭가슴살 샐러드 도시락') }}">
-          <strong>닭가슴살 샐러드 도시락</strong>
-          <small>카페 이화 · 10/14 · 픽업 완료</small>
-        </a>
-        <span class="review-done">리뷰 완료</span>
-      </div>
+      {% else %}
+      <p class="mypage-empty">아직 예약한 상품이 없어요. <a href="{{ url_for('product_list') }}">상품 둘러보기</a></p>
+      {% endfor %}
       <button type="button" class="more-btn">더보기
         <svg width="10" height="6" viewBox="0 0 9.6 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M.8.8l4 4 4-4"/></svg>
       </button>
     </div>
 
     <div class="tab-panel" role="tabpanel" id="panel-review" aria-labelledby="tab-review" hidden>
-      <a class="list-row" href="{{ url_for('review_detail', review_id=11) }}">
-        <div class="thumb tone-sage"></div>
+      {% for review in reviews %}
+      <a class="list-row" href="{{ url_for('review_detail', review_id=review.id) }}" {% if loop.index > 3 %}hidden{% endif %}>
+        {% if review.image_url %}<img class="thumb" src="{{ review.image_url }}" alt="">{% else %}<div class="thumb tone-sage"></div>{% endif %}
         <div class="row-text">
-          <strong>닭가슴살 샐러드 도시락</strong>
-          <small>★★★★★ 양도 많고 신선했어요!</small>
+          <strong>{{ review.product }}</strong>
+          <small>{% if review.rating %}{{ "★" * review.rating }}{{ "☆" * (5 - review.rating) }} {% endif %}{{ review.title }}</small>
         </div>
-        <small class="row-date">10/14</small>
+        <small class="row-date">{{ review.date }}</small>
       </a>
-      <a class="list-row" href="{{ url_for('review_detail', review_id=12) }}">
-        <div class="thumb"></div>
+      {% else %}
+      <p class="mypage-empty">아직 쓴 후기가 없어요.</p>
+      {% endfor %}
+      <button type="button" class="more-btn">더보기
+        <svg width="10" height="6" viewBox="0 0 9.6 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M.8.8l4 4 4-4"/></svg>
+      </button>
+    </div>
+
+    <div class="tab-panel" role="tabpanel" id="panel-like" aria-labelledby="tab-like" hidden>
+      {% for item in liked %}
+      <a class="list-row" href="{{ url_for('product_detail', name=item.name) }}" {% if loop.index > 3 %}hidden{% endif %}>
+        {% if item.image %}<img class="thumb" src="{{ url_for('static', filename=item.image) }}" alt="">{% else %}<div class="thumb tone-pink"></div>{% endif %}
         <div class="row-text">
-          <strong>플레인 베이글</strong>
-          <small>★★★★☆ 마감 할인이라 가성비 최고</small>
+          <strong>{{ item.name }}</strong>
+          <small>{{ item.discount_rate }}% · {{ "{:,}".format(item.price) }}원 · {{ item.status_label }}</small>
         </div>
-        <small class="row-date">10/09</small>
       </a>
-      <a class="list-row" href="{{ url_for('review_detail', review_id=1) }}" hidden>
-        <div class="thumb"></div>
-        <div class="row-text">
-          <strong>버터 크루아상 세트</strong>
-          <small>★★★★★ 바삭하고 고소해요!</small>
-        </div>
-        <small class="row-date">10/05</small>
-      </a>
+      {% else %}
+      <p class="mypage-empty">좋아요한 상품이 없어요.</p>
+      {% endfor %}
       <button type="button" class="more-btn">더보기
         <svg width="10" height="6" viewBox="0 0 9.6 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M.8.8l4 4 4-4"/></svg>
       </button>

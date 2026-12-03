@@ -1,6 +1,7 @@
 const form = document.getElementById("registerForm");
 const toastEl = document.getElementById("toast");
-const DRAFT_KEY = "ewhapick:product-draft";
+const DRAFT_KEY = "ewhapick:product-draft:" + (form.dataset.owner || "");
+const PENDING_KEY = "ewhapick:product-pending";
 const MAX_PHOTOS = 5;
 
 function showToast(message) {
@@ -154,7 +155,10 @@ document.getElementById("tempSave").addEventListener("click", () => {
 function loadDraft() {
   let data = null;
   try {
-    data = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    // 서버에서 등록이 거절되면 방금 입력한 내용을, 아니면 임시저장한 내용을 불러옴
+    if (form.dataset.restore === "1") data = JSON.parse(sessionStorage.getItem(PENDING_KEY));
+    sessionStorage.removeItem(PENDING_KEY);
+    if (!data) data = JSON.parse(localStorage.getItem(DRAFT_KEY));
   } catch {
     return;
   }
@@ -167,7 +171,7 @@ function loadDraft() {
   );
   setQuantity(Number(quantity.value));
   updatePreview();
-  showToast("임시저장한 내용을 불러왔어요");
+  showToast(form.dataset.restore === "1" ? "입력한 내용을 다시 채웠어요. 사진은 다시 올려 주세요" : "임시저장한 내용을 불러왔어요");
 }
 loadDraft();
 
@@ -207,6 +211,9 @@ form.addEventListener("submit", (e) => {
 
   form.querySelector('[type="submit"]').disabled = true;
   try {
+    const pending = {};
+    DRAFT_FIELDS.forEach((name) => (pending[name] = form.elements[name].value));
+    sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending));
     localStorage.removeItem(DRAFT_KEY);
   } catch {}
 

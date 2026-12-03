@@ -12,6 +12,9 @@
 
 {% block content %}
 <div class="mypage">
+  {% with messages = get_flashed_messages() %}
+  {% if messages %}<p class="mypage-notice" role="status">{{ messages[0] }}</p>{% endif %}
+  {% endwith %}
 
   <section class="card store-card">
     <div class="profile-row">
@@ -22,20 +25,20 @@
         <rect x="24" y="27" width="8" height="11" fill="#56B59B"/>
       </svg>
       <div class="profile-text">
-        <strong>카페 이화 <span class="owner-chip">사장님</span></strong>
-        <span>서울 서대문구 이화여대길 52</span>
+        <strong>{{ seller.get('store_name') or session['id'] }} <span class="owner-chip">사장님</span></strong>
+        <span>{{ seller.get('store_address', '') }}</span>
       </div>
     </div>
     <p class="status-band">
       <i class="status-dot" aria-hidden="true"></i>
-      <b>오늘 영업 중</b> <span>· 마감 할인 18:00부터</span>
+      <b>{{ session['id'] }}</b> <span>· {{ seller.get('store_phone') or seller.get('email', '') }}</span>
     </p>
   </section>
 
   <section class="card stats-card">
-    <a href="#products" data-open-tab="tab-products"><b>1</b><span>판매 중</span></a>
-    <a href="{{ url_for('owner_reservations') }}"><b>3</b><span>예약 대기</span></a>
-    <a href="{{ url_for('owner_reviews') }}"><b>5</b><span>받은 후기</span></a>
+    <a href="#products" data-open-tab="tab-products"><b>{{ on_sale_count }}</b><span>판매 중</span></a>
+    <a href="{{ url_for('owner_reservations') }}"><b>{{ waiting|length }}</b><span>예약 대기</span></a>
+    <a href="{{ url_for('owner_reviews') }}"><b>{{ review_count }}</b><span>받은 후기</span></a>
   </section>
 
   <a class="btn btn-primary register-btn" href="{{ url_for('product_register') }}">
@@ -45,57 +48,41 @@
 
   <section class="tab-card" id="products">
     <div class="tabs" role="tablist">
-      <button type="button" class="tab" role="tab" id="tab-pickup" aria-selected="true" aria-controls="panel-pickup">오늘 픽업 예정 <b>3</b></button>
-      <button type="button" class="tab" role="tab" id="tab-products" aria-selected="false" aria-controls="panel-products">등록한 상품 <b>3</b></button>
+      <button type="button" class="tab" role="tab" id="tab-pickup" aria-selected="true" aria-controls="panel-pickup">픽업 대기 <b>{{ waiting|length }}</b></button>
+      <button type="button" class="tab" role="tab" id="tab-products" aria-selected="false" aria-controls="panel-products">등록한 상품 <b>{{ products|length }}</b></button>
     </div>
 
     <div class="tab-panel" role="tabpanel" id="panel-pickup" aria-labelledby="tab-pickup">
-      <a class="list-row" href="{{ url_for('owner_reservations') }}">
-        <div class="thumb"></div>
+      {% for r in waiting %}
+      <a class="list-row" href="{{ url_for('owner_reservations') }}" {% if loop.index > 3 %}hidden{% endif %}>
+        {% if r.image %}<img class="thumb" src="{{ url_for('static', filename=r.image) }}" alt="">{% else %}<div class="thumb"></div>{% endif %}
         <div class="row-text">
-          <strong>플레인 베이글</strong>
-          <small>이화인 · 16:00–16:30</small>
+          <strong>{{ r.product_name }}</strong>
+          <small>{{ r.buyer }} · {{ r.quantity }}개 · {{ r.pickup }}</small>
         </div>
-        <span class="code-chip">코드 4729</span>
+        <span class="code-chip">코드 {{ r.code }}</span>
       </a>
-      <a class="list-row" href="{{ url_for('owner_reservations') }}">
-        <div class="thumb tone-pink"></div>
-        <div class="row-text">
-          <strong>버터 크루아상 세트</strong>
-          <small>eunha22 · 18:00–20:00</small>
-        </div>
-        <span class="code-chip">코드 4821</span>
-      </a>
-      <a class="more-btn" href="{{ url_for('owner_reservations') }}">더보기
+      {% else %}
+      <p class="mypage-empty">픽업을 기다리는 예약이 없어요.</p>
+      {% endfor %}
+      <button type="button" class="more-btn">더보기
         <svg width="10" height="6" viewBox="0 0 9.6 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M.8.8l4 4 4-4"/></svg>
-      </a>
+      </button>
     </div>
 
     <div class="tab-panel" role="tabpanel" id="panel-products" aria-labelledby="tab-products" hidden>
-      <div class="list-row">
-        <div class="thumb"></div>
+      {% for p in products %}
+      <a class="list-row" href="{{ url_for('product_detail', name=p.name) }}" {% if loop.index > 3 %}hidden{% endif %}>
+        {% if p.image %}<img class="thumb" src="{{ url_for('static', filename=p.image) }}" alt="">{% else %}<div class="thumb tone-sage"></div>{% endif %}
         <div class="row-text">
-          <strong>버터 크루아상 세트</strong>
-          <small>마감 할인 30% · 남은 수량 3개</small>
+          <strong>{{ p.name }}</strong>
+          <small>{{ p.discount }} · 남은 수량 {{ p.quantity }}개</small>
         </div>
-        <span class="state-chip">판매중</span>
-      </div>
-      <div class="list-row">
-        <div class="thumb tone-pink"></div>
-        <div class="row-text">
-          <strong>딸기 생크림 케이크</strong>
-          <small>마감 할인 40% · 남은 수량 1개</small>
-        </div>
-        <span class="state-chip">예약중</span>
-      </div>
-      <div class="list-row">
-        <div class="thumb tone-sage"></div>
-        <div class="row-text">
-          <strong>플레인 베이글</strong>
-          <small>이화인 할인 20% · 남은 수량 0개</small>
-        </div>
-        <span class="state-chip is-off">판매완료</span>
-      </div>
+        <span class="state-chip{% if p.status != 'on_sale' %} is-off{% endif %}">{{ p.status_label }}</span>
+      </a>
+      {% else %}
+      <p class="mypage-empty">아직 등록한 상품이 없어요.</p>
+      {% endfor %}
       <button type="button" class="more-btn">더보기
         <svg width="10" height="6" viewBox="0 0 9.6 5.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M.8.8l4 4 4-4"/></svg>
       </button>

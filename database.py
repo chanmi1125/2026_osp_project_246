@@ -128,6 +128,84 @@ class DBhandler:
             update["status"] = "sold_out"
         self.db.child("item").child(name).update(update)
 
+    # ETag 조건부 저장: 읽은 뒤 다른 요청이 먼저 바꿨으면 412 응답(dict: ETag, value)이 옴
+    @staticmethod
+    def _etag_conflict(result):
+        return isinstance(result, dict) and set(result) == {"ETag", "value"}
+
+    def create_item(self, name, item_info):
+        """같은 이름의 상품이 없을 때만 저장. 저장하면 True, 이미 있으면 False"""
+        if not self.valid_key(name):
+            raise ValueError("잘못된 상품 이름입니다.")
+        snap = self.db.child("item").child(name).get_etag()
+        if snap["value"] is not None:
+            return False
+        result = self.db.child("item").child(name).conditional_set(item_info, snap["ETag"])
+        return not self._etag_conflict(result)
+
+    def take_item_stock(self, name, qty):
+        """재고를 qty만큼 줄임. 동시에 예약해도 남은 수량보다 많이 빠지지 않음.
+        성공하면 (줄이기 전 상품 정보, None), 실패하면 (None, 안내 문장)"""
+        for _ in range(5):
+            snap = self.db.child("item").child(name).get_etag()
+            item = snap["value"]
+            if not isinstance(item, dict):
+                return None, "존재하지 않는 상품이에요."
+            before = dict(item)
+            stock = int(item.get("quantity", 0) or 0)
+            if item.get("status") != "on_sale" or stock <= 0:
+                return None, "지금은 예약할 수 없는 상품이에요."
+            if not 1 <= qty <= stock:
+                return None, f"수량은 1개부터 {stock}개까지 예약할 수 있어요."
+            item["quantity"] = stock - qty
+            if item["quantity"] <= 0:
+                item["status"] = "sold_out"
+            result = self.db.child("item").child(name).conditional_set(item, snap["ETag"])
+            if not self._etag_conflict(result):
+                return before, None
+        return None, "예약이 몰리고 있어요. 잠시 후 다시 시도해 주세요."
+
+    def return_item_stock(self, name, qty):
+        """예약 저장에 실패했을 때 줄였던 재고를 되돌림"""
+        for _ in range(5):
+            snap = self.db.child("item").child(name).get_etag()
+            item = snap["value"]
+            if not isinstance(item, dict):
+                return
+            item["quantity"] = int(item.get("quantity", 0) or 0) + qty
+            if item.get("status") == "sold_out" and item["quantity"] > 0:
+                item["status"] = "on_sale"
+            result = self.db.child("item").child(name).conditional_set(item, snap["ETag"])
+            if not self._etag_conflict(result):
+                return
+
+    def get_items_by_seller(self, seller_id):
+        """이 사장님이 등록한 상품 [(상품이름, 정보)]"""
+        return [(name, info) for name, info in self.get_items().items()
+                if isinstance(info, dict) and info.get("seller_id") == seller_id]
+
+    def get_reservations_by_user(self, field, user_id):
+        """field가 user_id인 예약 [(예약키, 정보)] 최신순. field: buyer_id 또는 seller_id"""
+        rows = self.db.child("reservation").get().val() or {}
+        found = [(key, info) for key, info in rows.items()
+                 if isinstance(info, dict) and info.get(field) == user_id]
+        found.sort(key=lambda row: str(row[1].get("created_at", "")), reverse=True)
+        return found
+
+    def get_reviews_by_writer(self, writer):
+        """이 학생이 쓴 리뷰 [(리뷰키, 정보)] 최신순"""
+        found = [(key, info) for key, info in self.get_reviews().items()
+                 if isinstance(info, dict) and info.get("writer") == writer]
+        found.sort(key=lambda row: str(row[1].get("created_at", "")), reverse=True)
+        return found
+
+    def get_liked_items(self, user_id):
+        """좋아요(true)를 누른 상품 이름 목록"""
+        if not self.valid_key(user_id):
+            return []
+        likes = self.db.child("like").child(user_id).get().val() or {}
+        return [name for name, liked in likes.items() if liked is True]
+
     def get_user(self, user_id):
         """user/아이디 정보. 없으면 None"""
         return self.db.child("user").child(user_id).get().val()

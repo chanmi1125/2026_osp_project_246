@@ -37,6 +37,28 @@ app.config.update(
 DB = DBhandler()
 
 
+def load_secret_key():
+    """서버를 다시 켜도 로그인이 풀리지 않게 SECRET_KEY를 고정.
+    환경변수가 없으면 authentication/flask_secret_key.txt(깃 제외)에 만들어 두고 계속 씀"""
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    path = Path(__file__).resolve().parent / "authentication" / "flask_secret_key.txt"
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        key = ""
+    if not key:
+        key = secrets.token_hex(32)
+        try:
+            path.write_text(key, encoding="utf-8")
+        except OSError:
+            app.logger.warning("SECRET_KEY 파일을 저장하지 못했습니다.")
+    return key
+
+
+app.config["SECRET_KEY"] = load_secret_key()
+
+
 def csrf_token():
     """로그인/로그아웃 폼이 이 브라우저에서 생성됐는지 확인할 토큰."""
     if "_csrf_token" not in session:
@@ -56,6 +78,17 @@ def home_endpoint():
     if session.get("id") and session.get("user_type") == "owner":
         return "owner_reservations"
     return "product_list"
+
+
+def login_redirect(role=None):
+    """로그인(과 회원 유형)을 확인. 통과하면 None, 아니면 이동할 응답"""
+    if not session.get("id"):
+        flash("로그인 후 이용할 수 있어요.", "error")
+        return redirect(url_for("login"))
+    if role and session.get("user_type") != role:
+        flash("학생 회원만 이용할 수 있어요." if role == "student" else "사장님 회원만 이용할 수 있어요.", "error")
+        return redirect(url_for(home_endpoint()))
+    return None
 
 
 @app.context_processor
@@ -504,17 +537,14 @@ def reserve(name):
         flash("상품 화면이 만료됐습니다. 다시 시도해 주세요.", "error")
         return redirect(url_for("product_detail", name=name))
 
-    info = DB.get_item(name)
-    if not isinstance(info, dict):
+    if DB.get_item(name) is None:
         abort(404)
 
-    stock = int(info.get("quantity", 0) or 0)
+    # 재고를 먼저 조건부로 줄여서 동시에 예약해도 남은 수량을 넘지 않게 함
     qty = request.form.get("qty", 0, type=int)
-    if info.get("status") != "on_sale" or stock <= 0:
-        flash("지금은 예약할 수 없는 상품이에요.", "error")
-        return redirect(url_for("product_detail", name=name))
-    if not 1 <= qty <= stock:
-        flash(f"수량은 1개부터 {stock}개까지 예약할 수 있어요.", "error")
+    info, error = DB.take_item_stock(name, qty)
+    if error:
+        flash(error, "error")
         return redirect(url_for("product_detail", name=name))
 
     seller_id = info.get("seller_id", "")
@@ -523,7 +553,7 @@ def reserve(name):
     unit_price = int(info.get("price", 0) or 0) * (100 - rate) // 100
     now = datetime.now()
 
-    reservation_id = DB.insert_reservation({
+    reservation = {
         "reservation_no": f"EP-{now:%m%d}-{secrets.randbelow(10000):04d}",
         "code": f"{secrets.randbelow(10000):04d}",
         "buyer_id": session["id"],
@@ -540,8 +570,14 @@ def reserve(name):
         "address": info.get("address") or seller.get("store_address", ""),
         "status": "waiting",
         "created_at": now.isoformat(timespec="seconds"),
-    })
-    DB.update_item_stock(name, stock - qty)
+    }
+    try:
+        reservation_id = DB.insert_reservation(reservation)
+    except Exception:
+        app.logger.exception("Firebase reservation save failed")
+        DB.return_item_stock(name, qty)
+        flash("예약을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.", "error")
+        return redirect(url_for("product_detail", name=name))
     return redirect(url_for("reserve_done", reservation_id=reservation_id))
 
 
@@ -745,6 +781,9 @@ def review_detail(review_id):
 
 @app.route("/reviews/write", methods=["GET", "POST"])
 def review_write():
+    denied = login_redirect("student")
+    if denied:
+        return denied
     if request.method == "GET":
         name = request.args.get("name", "").strip()
         locked = bool(name) and DB.get_item(name) is not None
@@ -756,7 +795,7 @@ def review_write():
         return redirect(url_for("review_write", name=request.form.get("product_name", "")))
 
     data = request.form
-    writer = session.get("id") or data.get("writer", "").strip()
+    writer = session["id"]
     product_name = data.get("product_name", "").strip()
     title = data.get("title", "").strip()
     body = data.get("body", "").strip()
@@ -785,6 +824,7 @@ def review_write():
     DB.insert_review({
         "writer": writer,
         "product_name": product_name,
+        "seller_id": (DB.get_item(product_name) or {}).get("seller_id", ""),
         "title": title,
         "body": body,
         "rating": int(rating),
@@ -794,38 +834,200 @@ def review_write():
     return redirect(url_for("review_list"))
 
 
+STATUS_LABELS = {"on_sale": "판매중", "reserved": "예약중", "sold_out": "판매완료"}
+RESERVATION_LABELS = {"waiting": "픽업 대기", "completed": "픽업 완료", "cancelled": "취소"}
+
+
+def short_date(value):
+    """'2026-12-03T14:20:00' → '12/03'"""
+    return f"{value[5:7]}/{value[8:10]}" if isinstance(value, str) and len(value) >= 10 else ""
+
+
+def first_image(img_path):
+    if isinstance(img_path, list):
+        return next((p for p in img_path if isinstance(p, str) and p), None)
+    return img_path if isinstance(img_path, str) and img_path else None
+
+
 @app.route("/mypage")
 def student_mypage():
-    return render_template("student/mypage/mypage.html")
+    denied = login_redirect("student")
+    if denied:
+        return denied
+    user_id = session["id"]
+    try:
+        user = DB.get_user(user_id) or {}
+        rows = DB.get_reservations_by_user("buyer_id", user_id)
+        my_reviews = DB.get_reviews_by_writer(user_id)
+        liked_names = DB.get_liked_items(user_id)
+        items = DB.get_items()
+    except Exception:
+        app.logger.exception("Firebase student mypage lookup failed")
+        abort(503, description="마이페이지를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    reviewed = {info.get("product_name") or info.get("product") for _, info in my_reviews}
+    reservations = []
+    for key, info in rows:
+        status = info.get("status", "waiting")
+        product_name = info.get("product_name", "")
+        reservations.append({
+            "id": key,
+            "product_name": product_name,
+            "product_exists": product_name in items,
+            "image": info.get("image"),
+            "store_name": info.get("store_name", ""),
+            "quantity": info.get("quantity", 1),
+            "total_price": info.get("total_price", 0),
+            "code": info.get("code", ""),
+            "status": status,
+            "status_label": RESERVATION_LABELS.get(status, status),
+            "pickup": f"{info.get('pickup_start', '')}–{info.get('pickup_end', '')}",
+            "date": short_date(info.get("created_at")),
+            "can_review": status == "completed" and product_name in items
+                          and product_name not in reviewed,
+        })
+    upcoming = next((r for r in reservations if r["status"] == "waiting"), None)
+
+    reviews = []
+    for key, info in my_reviews:
+        view = review_view(key, info)
+        view["date"] = short_date(info.get("created_at"))
+        reviews.append(view)
+
+    liked = []
+    for name in liked_names:
+        info = items.get(name)
+        if not isinstance(info, dict):
+            continue
+        rate = info.get("discount_rate", 0)
+        liked.append({
+            "name": name,
+            "image": first_image(info.get("img_path")),
+            "price": info.get("price", 0) * (100 - rate) // 100,
+            "discount_rate": rate,
+            "status_label": STATUS_LABELS.get(info.get("status"), ""),
+        })
+
+    return render_template("student/mypage/mypage.html", user=user, upcoming=upcoming,
+                           reservations=reservations, reviews=reviews, liked=liked)
+
+
+PRODUCT_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp"}
+PRODUCT_CATEGORIES = {"bakery", "lunchbox", "cafe", "snack"}
+
+
+def valid_time(value):
+    """'HH:MM' 형식인지"""
+    try:
+        return datetime.strptime(value, "%H:%M").strftime("%H:%M") == value
+    except (TypeError, ValueError):
+        return False
+
+
+def validate_product_form(data, images):
+    """상품 등록 폼 서버 검증. (저장할 정보, None) 또는 (None, 오류 문장)"""
+    name = data.get("name", "").strip()
+    if not name or len(name) > 30:
+        return None, "상품 이름을 30자 이내로 입력해 주세요."
+    if not DB.valid_key(name):
+        return None, "상품 이름에는 . # $ [ ] / 를 쓸 수 없어요."
+    try:
+        price = int(data.get("price", "").replace(",", ""))
+        rate = int(data.get("discount_rate", ""))
+        quantity = int(data.get("quantity", ""))
+    except ValueError:
+        return None, "정가, 할인율, 수량은 숫자로 입력해 주세요."
+    if not 1 <= price <= 10_000_000:
+        return None, "정가를 확인해 주세요."
+    if not 1 <= rate <= 99:
+        return None, "할인율은 1~99% 사이로 입력해 주세요."
+    if not 1 <= quantity <= 999:
+        return None, "판매 수량은 1~999개로 입력해 주세요."
+    discount_type = data.get("discount_type")
+    category = data.get("category")
+    status = data.get("status", "on_sale")
+    if discount_type not in DISCOUNT_LABELS or category not in PRODUCT_CATEGORIES \
+            or status not in STATUS_LABELS:
+        return None, "할인 종류, 카테고리, 판매 상태를 다시 선택해 주세요."
+    start, end = data.get("pickup_start", ""), data.get("pickup_end", "")
+    if not (valid_time(start) and valid_time(end)) or start >= end:
+        return None, "픽업 종료 시간이 시작 시간보다 늦어야 해요."
+    email = data.get("email", "").strip()
+    address = data.get("address", "").strip()
+    if "@" not in email or len(email) > 100:
+        return None, "올바른 이메일을 입력해 주세요."
+    if not address or len(address) > 100:
+        return None, "픽업 주소를 입력해 주세요."
+    description = data.get("description", "").strip()
+    if len(description) > 200:
+        return None, "상품 설명은 200자 이내로 입력해 주세요."
+    if not 1 <= len(images) <= 5:
+        return None, "상품 사진을 1~5장 올려 주세요."
+    if any(Path(image.filename).suffix.lower() not in PRODUCT_IMAGE_EXTS for image in images):
+        return None, "상품 사진은 JPG, PNG, GIF, WEBP 파일만 올릴 수 있어요."
+    return {
+        "name": name, "price": price, "discount_type": discount_type, "discount_rate": rate,
+        "category": category, "status": status, "quantity": quantity,
+        "pickup_start": start, "pickup_end": end, "email": email, "address": address,
+        "description": description,
+    }, None
 
 
 @app.route("/owner/products/new", methods=["GET", "POST"])
 def product_register():
-    if request.method == "POST":
-        data = request.form
-        name = data["name"].strip()
+    denied = login_redirect("owner")
+    if denied:
+        return denied
+    seller_id = session["id"]
+    try:
+        seller = DB.get_user(seller_id) or {}
+    except Exception:
+        app.logger.exception("Firebase seller lookup failed")
+        seller = {}
 
-        if not name:
-            return "상품 이름을 입력해주세요.", 400
+    def show_form(error=None, status=200):
+        return render_template("owner/product_register/product_register.html", seller=seller,
+                               error=error, restore=error is not None), status
 
-        upload_dir = Path(app.static_folder) / "uploads"
-        upload_dir.mkdir(parents=True, exist_ok=True)
+    if request.method == "GET":
+        return show_form()
 
-        img_paths = []
+    if not valid_csrf_token():
+        return show_form("등록 화면이 만료됐습니다. 다시 시도해 주세요.", 400)
+    images = [image for image in request.files.getlist("images") if image and image.filename]
+    info, error = validate_product_form(request.form, images)
+    if error:
+        return show_form(error, 400)
 
-        for image in request.files.getlist("images"):
-            if image and image.filename:
-                ext = secure_filename(Path(image.filename).suffix.lower())
-                filename = f"{uuid4().hex}.{ext}" if ext else uuid4().hex
-                image.save(upload_dir / filename)
+    upload_dir = Path(app.static_folder) / "uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for image in images:
+        filename = f"{uuid4().hex}{Path(image.filename).suffix.lower()}"
+        image.save(upload_dir / filename)
+        saved.append(filename)
 
-                img_paths.append(f"uploads/{filename}")
+    name = info.pop("name")
+    item_info = {
+        **info,
+        "seller_id": seller_id,
+        "img_path": [f"uploads/{filename}" for filename in saved],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    try:
+        created = DB.create_item(name, item_info)
+    except Exception:
+        app.logger.exception("Firebase product save failed")
+        created = None
+    if not created:
+        for filename in saved:
+            (upload_dir / filename).unlink(missing_ok=True)
+        if created is None:
+            return show_form("상품을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.", 503)
+        return show_form("이미 같은 이름의 상품이 있어요. 다른 이름으로 등록해 주세요.", 409)
 
-        DB.insert_item(name, data, img_paths)
-
-        return redirect(url_for("owner_reservations"))
-
-    return render_template("owner/product_register/product_register.html")
+    flash(f"'{name}' 상품을 등록했어요.", "success")
+    return redirect(url_for("owner_mypage") + "#products")
 
 
 @app.route("/owner/reservations")
@@ -1003,7 +1205,49 @@ def owner_review_reply(review_id):
 
 @app.route("/owner/mypage")
 def owner_mypage():
-    return render_template("owner/mypage/mypage.html")
+    denied = login_redirect("owner")
+    if denied:
+        return denied
+    seller_id = session["id"]
+    try:
+        seller = DB.get_user(seller_id) or {}
+        my_items = DB.get_items_by_seller(seller_id)
+        rows = DB.get_reservations_by_user("seller_id", seller_id)
+        all_reviews = DB.get_reviews()
+    except Exception:
+        app.logger.exception("Firebase owner mypage lookup failed")
+        abort(503, description="마이페이지를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
+
+    my_items.sort(key=lambda row: str(row[1].get("created_at", "")), reverse=True)
+    products = [{
+        "name": name,
+        "image": first_image(info.get("img_path")),
+        "discount": f"{DISCOUNT_LABELS.get(info.get('discount_type'), '할인')} {info.get('discount_rate', 0)}%",
+        "quantity": info.get("quantity", 0),
+        "status": info.get("status"),
+        "status_label": STATUS_LABELS.get(info.get("status"), info.get("status", "")),
+    } for name, info in my_items]
+    names = {name for name, _ in my_items}
+
+    waiting = [{
+        "id": key,
+        "product_name": info.get("product_name", ""),
+        "image": info.get("image"),
+        "buyer": info.get("buyer_id", ""),
+        "quantity": info.get("quantity", 1),
+        "pickup": f"{info.get('pickup_start', '')}–{info.get('pickup_end', '')}",
+        "code": info.get("code", ""),
+    } for key, info in rows if info.get("status") == "waiting"]
+
+    review_count = sum(
+        1 for info in all_reviews.values()
+        if isinstance(info, dict) and (info.get("product_name") or info.get("product")) in names
+    )
+    return render_template(
+        "owner/mypage/mypage.html", seller=seller, products=products, waiting=waiting,
+        on_sale_count=sum(p["status"] == "on_sale" for p in products),
+        review_count=review_count,
+    )
 
 
 if __name__ == "__main__":
