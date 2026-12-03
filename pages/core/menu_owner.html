@@ -5,9 +5,11 @@
 {% set profile_sub = "cafe_ewha" %}
 {% set profile_chip = "사장님 인증 완료" %}
 {% set menu = [
-  ("owner_reservations", "예약 관리", "3", "count"),
+  ("owner_reservations", "예약 관리", None, None),
   ("product_register", "상품 등록", None, None),
-  ("owner_reviews", "받은 리뷰", "답글 대기 2", "soft"),
+  ("product_list", "상품 목록", None, None),
+  ("owner_reviews", "받은 리뷰", None, None),
+  ("review_list", "리뷰 목록", None, None),
   ("owner_mypage", "마이페이지", None, None),
 ] %}
 {% include "core/drawer.html" %}
