@@ -15,31 +15,16 @@ from requests import RequestException
 from flask import Flask, render_template, redirect, url_for, request, flash, jsonify, session, abort
 
 from database import DBhandler
-from werkzeug.utils import secure_filename
 from werkzeug.exceptions import HTTPException
 from email.message import EmailMessage
 from pathlib import Path
 from uuid import uuid4
-from functools import lru_cache 
+from functools import lru_cache
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().with_name(".env"))
 
-app = Flask(__name__, template_folder="pages", static_folder="pages", static_url_path="/pages")
-app.config.update(
-    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
-    SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",
-    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
-)
-
-
-DB = DBhandler()
-
-
 def load_secret_key():
-    """서버를 다시 켜도 로그인이 풀리지 않게 SECRET_KEY를 고정.
-    환경변수가 없으면 authentication/flask_secret_key.txt(깃 제외)에 만들어 두고 계속 씀"""
     if os.environ.get("SECRET_KEY"):
         return os.environ["SECRET_KEY"]
     path = Path(__file__).resolve().parent / "authentication" / "flask_secret_key.txt"
@@ -52,15 +37,22 @@ def load_secret_key():
         try:
             path.write_text(key, encoding="utf-8")
         except OSError:
-            app.logger.warning("SECRET_KEY 파일을 저장하지 못했습니다.")
+            pass
     return key
 
 
-app.config["SECRET_KEY"] = load_secret_key()
+app = Flask(__name__, template_folder="pages", static_folder="pages", static_url_path="/pages")
+app.config.update(
+    SECRET_KEY=load_secret_key(),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    PERMANENT_SESSION_LIFETIME=timedelta(days=7),
+)
+
+DB = DBhandler()
 
 
 def csrf_token():
-    """로그인/로그아웃 폼이 이 브라우저에서 생성됐는지 확인할 토큰."""
     if "_csrf_token" not in session:
         session["_csrf_token"] = secrets.token_hex(32)
     return session["_csrf_token"]
@@ -81,7 +73,6 @@ def home_endpoint():
 
 
 def login_redirect(role=None):
-    """로그인(과 회원 유형)을 확인. 통과하면 None, 아니면 이동할 응답"""
     if not session.get("id"):
         flash("로그인 후 이용할 수 있어요.", "error")
         return redirect(url_for("login"))
@@ -102,6 +93,11 @@ def prevent_auth_page_cache(response):
     if session.get("id") or request.endpoint in {"login", "login_confirm", "logout"}:
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+PASSWORD_RULE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,}$")
+USER_ID_RULE = re.compile(r"^[A-Za-z0-9_]{4,20}$")
+EMAIL_RULE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 @app.route("/")
@@ -163,9 +159,40 @@ def signup():
     return render_template("common/signup/signup.html")
 
 
+def signup_error(data):
+    user_type = data.get("user_type")
+    if user_type not in ("student", "owner"):
+        return "회원 유형을 선택해 주세요."
+    required = ["user_id", "password", "nickname"]
+    required += ["email_id"] if user_type == "student" else ["email", "store_name", "store_phone", "store_address"]
+    if any(not data.get(field, "").strip() for field in required):
+        return "필수 항목을 모두 입력해 주세요."
+    if not USER_ID_RULE.match(data["user_id"]):
+        return "아이디는 영문, 숫자, _ 로 4~20자 입력해 주세요."
+    if not PASSWORD_RULE.match(data["password"]):
+        return "비밀번호는 영문, 숫자 포함 8자 이상이어야 해요."
+    if data["password"] != data.get("password_confirm", ""):
+        return "비밀번호가 서로 달라요."
+    if user_type == "student" and "@" in data["email_id"]:
+        return "이메일은 @ 앞부분만 입력해 주세요."
+    if user_type == "owner" and not EMAIL_RULE.match(data["email"]):
+        return "올바른 이메일을 입력해 주세요."
+    if data.get("agree") != "on":
+        return "이용약관에 동의해 주세요."
+    return None
+
+
 @app.route("/signup_post", methods=["POST"])
 def signup_post():
-    data = request.form
+    if not valid_csrf_token():
+        flash("회원가입 화면이 만료됐습니다. 다시 시도해 주세요.")
+        return redirect(url_for("signup"))
+    data = {key: value.strip() if key not in ("password", "password_confirm") else value
+            for key, value in request.form.items()}
+    error = signup_error(data)
+    if error:
+        flash(error)
+        return redirect(url_for("signup"))
     pw_hash = hashlib.sha256(data["password"].encode("utf-8")).hexdigest()
     if DB.insert_user(data, pw_hash):
         return redirect(url_for("login"))
@@ -175,28 +202,24 @@ def signup_post():
 
 @app.route("/check-id")
 def check_id():
-    """회원가입 화면의 '중복 확인' 버튼이 부르는 주소"""
     user_id = request.args.get("user_id", "").strip()
+    if not USER_ID_RULE.match(user_id):
+        return jsonify(available=False)
     return jsonify(available=DB.user_duplicate_check(user_id))
 
 
-PASSWORD_RULE = re.compile(r"^(?=.*[A-Za-z])(?=.*\d).{8,}$")
-
-
 def mask_id(user_id):
-    """아이디 앞 3글자만 보여 주고 나머지는 *로 가림"""
     shown = 3 if len(user_id) > 4 else 2
     return user_id[:shown] + "*" * (len(user_id) - shown)
 
 
-RESET_CODE_TTL = 5 * 60      # 인증번호 유효 시간(초)
-RESET_CODE_RESEND = 60       # 다시 보내기까지 기다리는 시간(초)
-RESET_CODE_MAX_TRIES = 5     # 틀릴 수 있는 횟수
+RESET_CODE_TTL = 5 * 60
+RESET_CODE_RESEND = 60
+RESET_CODE_MAX_TRIES = 5
 MAIL_CONFIG = Path(__file__).resolve().parent / "authentication" / "mail_auth.json"
 
 
 def send_mail(to, subject, body):
-    """authentication/mail_auth.json 의 Gmail 계정으로 메일 보내기"""
     with MAIL_CONFIG.open(encoding="utf-8") as f:
         config = json.load(f)
     message = EmailMessage()
@@ -214,7 +237,6 @@ def hash_code(code, salt):
 
 
 def matching_user(user_id, email):
-    """아이디와 이메일이 같은 회원이면 회원 정보, 아니면 None"""
     if not DB.valid_key(user_id):
         return None
     user = DB.get_user(user_id)
@@ -301,7 +323,6 @@ def send_reset_code():
 
 
 def check_reset_code(user_id, code):
-    """맞으면 None, 틀리면 화면에 보여 줄 오류 문장"""
     saved = DB.get_reset_code(user_id)
     if not isinstance(saved, dict) or time.time() > saved.get("expires_at", 0):
         return "인증번호를 먼저 받아 주세요. (유효 시간이 지났다면 다시 받아 주세요)"
@@ -348,6 +369,7 @@ def reset_password():
 
 
 ITEMS_PER_PAGE = 4
+
 
 @lru_cache(maxsize=256)
 def geocode_store_address(address, api_key):
@@ -420,12 +442,10 @@ def product_list():
                            discount=discount, category=category)
 
 
-@app.route("/products/<int:product_id>")
 @app.route("/products/<name>")
-def product_detail(product_id=None, name=None):
+def product_detail(name):
     product = None
-
-    item_name = name if name is not None else str(product_id)
+    item_name = name
     info = DB.get_item(item_name)
 
     if info is not None:
@@ -462,7 +482,6 @@ def product_detail(product_id=None, name=None):
 
 
 def review_rating(item_name):
-    """이 상품에 달린 리뷰의 평균 별점(소수 첫째 자리)과 개수."""
     try:
         reviews = DB.get_reviews().values()
     except Exception:
@@ -484,7 +503,7 @@ def review_rating(item_name):
         return 0, 0
     return round(sum(ratings) / len(ratings), 1), len(ratings)
 
-# 상품 좋아요: GET은 현재 상태 조회, POST는 {"liked": true/false} 저장
+
 @app.route("/item_like/<name>", methods=["GET", "POST"])
 def item_like(name):
     user_id = session.get("id")
@@ -500,7 +519,6 @@ def item_like(name):
         if request.method == "GET":
             return jsonify({"liked": DB.get_heart(user_id, name)})
 
-        # 다른 사이트에서 보낸 요청을 막기 위한 CSRF 토큰 확인
         saved_token = session.get("_csrf_token")
         submitted_token = request.headers.get("X-CSRF-Token", "")
         if not isinstance(saved_token, str) or not hmac.compare_digest(
@@ -540,7 +558,6 @@ def reserve(name):
     if DB.get_item(name) is None:
         abort(404)
 
-    # 재고를 먼저 조건부로 줄여서 동시에 예약해도 남은 수량을 넘지 않게 함
     qty = request.form.get("qty", 0, type=int)
     info, error = DB.take_item_stock(name, qty)
     if error:
@@ -586,7 +603,6 @@ def reserve_done(reservation_id):
     if not DB.valid_key(reservation_id):
         abort(404)
     reservation = DB.get_reservation(reservation_id)
-    # 픽업 코드가 들어 있어서 예약한 본인만 볼 수 있음
     if not isinstance(reservation, dict) or reservation.get("buyer_id") != session.get("id"):
         abort(404)
     return render_template("student/reserve_done/reserve_done.html", r=reservation)
@@ -641,7 +657,6 @@ def review_list():
                 review["image_url"] = review_view(key, {"img_path": item.get("img_path")})["image_url"]
             reviews.append(review)
 
-        # Keep a stable newest-first order for equal or missing ratings.
         reviews.sort(key=lambda review: (review["created_at"], review["id"]), reverse=True)
         if sort in {"high", "low"}:
             reviews.sort(key=lambda review: (
@@ -671,7 +686,6 @@ def review_list():
 
 
 def review_view(review_id, info):
-    """Adapt existing form names and common stored names for display only."""
     photo = info.get("img_path") or info.get("photo") or info.get("image")
     if isinstance(photo, list):
         photo = next((path for path in photo if isinstance(path, str) and path), None)
@@ -713,9 +727,8 @@ def review_detail(review_id):
         app.logger.exception("Firebase review detail lookup failed")
         abort(503, description="리뷰를 불러올 수 없습니다. 잠시 후 다시 시도해 주세요.")
 
-    template = "student/review_detail/review_detail.html"
     if not isinstance(info, dict) or not info:
-              return render_template("student/review_detail/review_detail.html", review=None), 404
+        return render_template("student/review_detail/review_detail.html", review=None), 404
 
     review = review_view(review_id, info)
 
@@ -839,7 +852,6 @@ RESERVATION_LABELS = {"waiting": "픽업 대기", "completed": "픽업 완료", 
 
 
 def short_date(value):
-    """'2026-12-03T14:20:00' → '12/03'"""
     return f"{value[5:7]}/{value[8:10]}" if isinstance(value, str) and len(value) >= 10 else ""
 
 
@@ -917,7 +929,6 @@ PRODUCT_CATEGORIES = {"bakery", "lunchbox", "cafe", "snack"}
 
 
 def valid_time(value):
-    """'HH:MM' 형식인지"""
     try:
         return datetime.strptime(value, "%H:%M").strftime("%H:%M") == value
     except (TypeError, ValueError):
@@ -925,7 +936,6 @@ def valid_time(value):
 
 
 def validate_product_form(data, images):
-    """상품 등록 폼 서버 검증. (저장할 정보, None) 또는 (None, 오류 문장)"""
     name = data.get("name", "").strip()
     if not name or len(name) > 30:
         return None, "상품 이름을 30자 이내로 입력해 주세요."
@@ -1015,7 +1025,7 @@ def product_register():
         "created_at": datetime.now().isoformat(timespec="seconds"),
     }
     try:
-        created = DB.create_item(name, item_info)
+        created = DB.insert_item(name, item_info)
     except Exception:
         app.logger.exception("Firebase product save failed")
         created = None
