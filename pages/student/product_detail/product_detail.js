@@ -6,7 +6,6 @@ document.addEventListener("DOMContentLoaded", function () {
   const totalOutput = document.getElementById("reserve-total");
   const likeButton = document.getElementById("like-button");
 
-  // 상품 이미지 처리
   if (productImage) {
     const hideImage = () => {
       productImage.style.display = "none";
@@ -18,22 +17,17 @@ document.addEventListener("DOMContentLoaded", function () {
       hideImage();
     }
   }
-
-  // 상품 좋아요 기능 (AJAX: 페이지 새로고침 없이 버튼만 바뀜)
   if (likeButton) {
     const likeUrl = likeButton.dataset.likeUrl;
     const likeMessage = document.getElementById("like-message");
     let liked = false;
 
-    // 좋아요 상태를 버튼에 표시
     function showLikeState(value) {
       liked = value;
       likeButton.classList.toggle("liked", liked);
       likeButton.setAttribute("aria-pressed", String(liked));
       likeButton.setAttribute("aria-label", liked ? "좋아요 취소" : "좋아요");
     }
-
-    // 처음 열었을 때 서버에서 좋아요 상태 불러오기
     async function loadLikeState() {
       try {
         const response = await fetch(likeUrl);
@@ -51,7 +45,6 @@ document.addEventListener("DOMContentLoaded", function () {
       }
     }
 
-    // 클릭하면 반대 상태를 서버에 저장
     likeButton.addEventListener("click", async () => {
       const nextState = !liked;
       likeMessage.textContent = "";
@@ -83,16 +76,12 @@ document.addEventListener("DOMContentLoaded", function () {
 
     loadLikeState();
   }
-
-  // 상품 예약 기능
   if (!reserveButton) return;
 
   const price = Number(reserveButton.dataset.price) || 0;
   const max = Math.max(1, Number(reserveButton.dataset.max) || 1);
 
   let qty = 1;
-
-  // 예약 수량 및 가격 표시
   function render() {
     qtyOutput.textContent = qty;
 
@@ -108,7 +97,6 @@ document.addEventListener("DOMContentLoaded", function () {
     ).disabled = qty >= max;
   }
 
-  // 수량 조절 버튼
   if (qtyOutput) {
     document.querySelectorAll(".qty-step").forEach((button) =>
       button.addEventListener("click", () => {
@@ -123,8 +111,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
     render();
   }
-
-  // 예약하기 버튼: 고른 수량을 폼에 담아 서버로 보냄
   reserveButton.form.addEventListener("submit", () => {
     document.getElementById("reserve-qty-input").value = qty;
     reserveButton.disabled = true;

@@ -132,5 +132,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target === termsDialog) termsDialog.close();
   });
 
+  const serverError = !formError.hidden;
   switchType('student');
+  formError.hidden = !serverError;
 });

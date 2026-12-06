@@ -7,3 +7,6 @@ __pycache__/
 authentication/
 .venv/
 
+
+# 백업
+backups/

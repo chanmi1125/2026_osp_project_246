@@ -155,7 +155,6 @@ document.getElementById("tempSave").addEventListener("click", () => {
 function loadDraft() {
   let data = null;
   try {
-    // 서버에서 등록이 거절되면 방금 입력한 내용을, 아니면 임시저장한 내용을 불러옴
     if (form.dataset.restore === "1") data = JSON.parse(sessionStorage.getItem(PENDING_KEY));
     sessionStorage.removeItem(PENDING_KEY);
     if (!data) data = JSON.parse(localStorage.getItem(DRAFT_KEY));
