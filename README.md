@@ -177,16 +177,16 @@ python app.py
 | `.env` | 선택 | 카카오 REST API 키 (가게까지 거리 표시) |
 
 ### 키 파일 넣기 (압축 파일로 받은 경우)
-필수 키 파일 두 개는 `ewhapick_firebase_keys.zip`으로 따로 전달해요. 압축 비밀번호도 따로 알려 드려요.
+필수 키 파일 두 개는 `ewhapick_firebase_keys.zip`으로 따로 전달해요. 압축 비밀번호는 **`0000`**이에요.
 
 1. 위 [실행 방법](#실행-방법)대로 저장소를 내려받아요.
 2. 받은 `ewhapick_firebase_keys.zip`을 저장소 폴더(`2026_osp_project_246`) 안에 넣어요.
-3. 저장소 폴더에서 압축을 `authentication/` 폴더에 풀어요. 비밀번호를 물어보면 전달받은 비밀번호를 입력해요.
+3. 저장소 폴더에서 압축을 `authentication/` 폴더에 풀어요. 비밀번호를 물어보면 `0000`을 입력해요.
    ```
    mkdir -p authentication
    unzip ewhapick_firebase_keys.zip -d authentication
    ```
-   Windows는 압축 파일을 우클릭 → **압축 풀기**로 `authentication` 폴더에 풀면 돼요. (기본 압축 풀기에서 비밀번호 창이 안 뜨면 7-Zip이나 반디집을 써 주세요.)
+   Windows는 압축 파일을 우클릭 → **압축 풀기**(비밀번호 `0000`)로 `authentication` 폴더에 풀면 돼요. (기본 압축 풀기에서 비밀번호 창이 안 뜨면 7-Zip이나 반디집을 써 주세요.)
 4. `authentication/` 안에 `firebase_auth.json`, `serviceAccountKey.json` 두 파일이 있으면 끝이에요. 압축 파일은 지워도 돼요.
 5. `python app.py`로 실행하고 [테스트 계정](#테스트-계정)으로 로그인해요.
 
