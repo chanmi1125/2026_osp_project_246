@@ -166,7 +166,7 @@ python app.py
 
 ## 설정 파일
 
-**`authentication/` 폴더와 `.env`는 비밀 키가 들어 있어서 깃에 올리지 않아요.** `.gitignore`에 이미 들어 있으니, 팀원에게 따로 받아서 넣어 주세요.
+**`authentication/` 폴더와 `.env`는 비밀 키가 들어 있어서 깃에 올리지 않아요.** `.gitignore`에 이미 들어 있어요. 필수 키 두 개는 아래 [키 파일 넣기](#키-파일-넣기)대로 압축 파일에서 꺼내 쓰면 돼요.
 
 | 파일 | 필수 | 용도 |
 |---|---|---|
@@ -176,19 +176,18 @@ python app.py
 | `authentication/mail_auth.json` | 선택 | 비밀번호 찾기 인증번호 메일 발송용 Gmail 계정 |
 | `.env` | 선택 | 카카오 REST API 키 (가게까지 거리 표시) |
 
-### 키 파일 넣기 (압축 파일로 받은 경우)
-필수 키 파일 두 개는 `ewhapick_firebase_keys.zip`으로 따로 전달해요. 압축 비밀번호는 **`0000`**이에요.
+### 키 파일 넣기
+필수 키 파일 두 개는 저장소의 `ewhapick_firebase_keys.zip`에 들어 있어요. 압축 비밀번호는 **`0000`**이에요.
 
 1. 위 [실행 방법](#실행-방법)대로 저장소를 내려받아요.
-2. 받은 `ewhapick_firebase_keys.zip`을 저장소 폴더(`2026_osp_project_246`) 안에 넣어요.
-3. 저장소 폴더에서 압축을 `authentication/` 폴더에 풀어요. 비밀번호를 물어보면 `0000`을 입력해요.
+2. 저장소 폴더(`2026_osp_project_246`)에서 압축을 `authentication/` 폴더에 풀어요. 비밀번호를 물어보면 `0000`을 입력해요.
    ```
    mkdir -p authentication
    unzip ewhapick_firebase_keys.zip -d authentication
    ```
    Windows는 압축 파일을 우클릭 → **압축 풀기**(비밀번호 `0000`)로 `authentication` 폴더에 풀면 돼요. (기본 압축 풀기에서 비밀번호 창이 안 뜨면 7-Zip이나 반디집을 써 주세요.)
-4. `authentication/` 안에 `firebase_auth.json`, `serviceAccountKey.json` 두 파일이 있으면 끝이에요. 압축 파일은 지워도 돼요.
-5. `python app.py`로 실행하고 [테스트 계정](#테스트-계정)으로 로그인해요.
+3. `authentication/` 안에 `firebase_auth.json`, `serviceAccountKey.json` 두 파일이 있으면 끝이에요.
+4. `python app.py`로 실행하고 [테스트 계정](#테스트-계정)으로 로그인해요.
 
 ### 카카오 API (선택)
 상품 목록에 가게까지 거리를 띄울 때 씁니다. 없어도 나머지 기능은 돌아가요.
