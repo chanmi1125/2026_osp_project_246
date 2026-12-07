@@ -733,6 +733,7 @@ def review_detail(review_id):
     review = review_view(review_id, info)
 
     writer = info.get("writer")
+    reply = info.get("reply")
     created_at = info.get("created_at")
     created_at = created_at if isinstance(created_at, str) else ""
 
@@ -748,6 +749,7 @@ def review_detail(review_id):
         "created_at": created_at,
         "date": created_at[:10].replace("-", "."),
         "photos": [photo for photo in photos if photo],
+        "reply": reply.strip() if isinstance(reply, str) else "",
         "store_name": "가게 정보 없음",
         "product_exists": False,
         "product_image": None,

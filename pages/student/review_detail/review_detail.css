@@ -136,6 +136,26 @@
   display: none;
 }
 
+.detail-reply {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--chip);
+}
+
+.detail-reply strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 13px;
+  color: var(--primary);
+}
+
+.detail-reply p {
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .detail-product {
   display: flex;
   gap: 12px;

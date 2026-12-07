@@ -35,14 +35,6 @@
   </div>
 </div>
 
-<div class="notice notice-warn">
-  <span class="notice-icon">!</span>
-  <div>
-    <strong>픽업하지 않으면 예약이 제한될 수 있어요</strong>
-    <p>픽업 시간 안에 오지 않으면 다음 예약 이용이 제한될 수 있어요. 못 가게 되면 미리 예약을 취소해 주세요.</p>
-  </div>
-</div>
-
 <section class="card">
   <div class="product">
     {% if r.image %}<img class="product-thumb" src="{{ url_for('static', filename=r.image) }}" alt="">{% else %}<div class="product-thumb"></div>{% endif %}

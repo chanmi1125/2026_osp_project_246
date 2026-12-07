@@ -74,6 +74,13 @@
   <div class="detail-photo">사진 없음</div>
   {% endif %}
 
+  {% if review.reply %}
+  <section class="detail-reply" aria-label="사장님 답글">
+    <strong>사장님 답글</strong>
+    <p>{{ review.reply }}</p>
+  </section>
+  {% endif %}
+
   {% if review.get('product_exists') %}
   <a class="detail-product card" href="{{ url_for('product_detail', name=product) }}">
     {% if review.get('product_image') %}

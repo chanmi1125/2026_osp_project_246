@@ -100,7 +100,7 @@
 | 회원가입 | `/signup` | `pages/common/signup/` | 누구나 |
 | 아이디·비밀번호 찾기 | `/find` | `pages/common/find/` | 누구나 |
 | 상품 목록 | `/products` | `pages/student/product_list/` | 누구나 |
-| 상품 상세 | `/products/<상품 이름>` | `pages/student/product_detail/` | 누구나 (예약·좋아요는 학생) |
+| 상품 상세 | `/products/<상품 이름>` | `pages/student/product_detail/` | 누구나 (예약은 학생, 좋아요는 로그인 회원) |
 | 예약 완료 | `/reserve/done/<예약 ID>` | `pages/student/reserve_done/` | 학생(본인 예약) |
 | 리뷰 목록 | `/reviews` | `pages/student/review_list/` | 누구나 |
 | 리뷰 상세 | `/reviews/<리뷰 ID>` | `pages/student/review_detail/` | 누구나 |
@@ -127,6 +127,7 @@
 | `/find/password` | POST | 새 비밀번호 저장 |
 | `/item_like/<상품 이름>` | GET·POST | 좋아요 조회·변경 (JSON) |
 | `/reserve/<상품 이름>` | POST | 예약하고 재고 줄이기 |
+| `/owner/reservations/pickup` | POST | 픽업 코드 확인·픽업 완료 처리 |
 | `/owner/reviews/<리뷰 ID>/reply` | POST | 리뷰 답글 저장 |
 
 </details>
@@ -141,6 +142,8 @@
 | 외부 API | 카카오 로컬 API(주소 → 좌표, 선택), Gmail SMTP(인증번호 메일, 선택) |
 
 ## 실행 방법
+
+Python 3.10 이상이 필요해요. 실행 전에 `authentication/` 폴더에 Firebase 설정 파일 두 개를 넣어 주세요. ([설정 파일](#설정-파일) 참고)
 
 ```bash
 git clone https://github.com/chanmi1125/2026_osp_project_246.git
@@ -173,21 +176,22 @@ python app.py
 | `authentication/mail_auth.json` | 선택 | 비밀번호 찾기 인증번호 메일 발송용 Gmail 계정 |
 | `.env` | 선택 | 카카오 REST API 키 (가게까지 거리 표시) |
 
-### 가게까지 거리 표시 (선택)
-`.env.example`을 복사해 `.env`를 만들고 카카오 REST API 키를 넣어요. 키가 없으면 거리만 안 보이고, 다른 기능은 그대로 동작해요.
-```bash
+### 카카오 API (선택)
+상품 목록에 가게까지 거리를 띄울 때 씁니다. 없어도 나머지 기능은 돌아가요.
+```
 cp .env.example .env
 ```
+`.env`에 키 입력:
 ```
-KAKAO_REST_API_KEY=발급받은_REST_API_키
+KAKAO_REST_API_KEY=여기에_키
 ```
 
-### 비밀번호 찾기 메일 (선택)
-`authentication/mail_auth.json`을 아래 형식으로 만들어요. 없으면 인증번호 메일만 안 나가고, 다른 기능은 그대로 동작해요.
+### 메일 설정 (선택)
+비밀번호 찾기 인증번호 메일용입니다. `authentication/mail_auth.json`
 ```json
 {
-  "sender": "보내는 Gmail 주소",
-  "app_password": "Gmail 앱 비밀번호 16자리",
+  "sender": "Gmail 주소",
+  "app_password": "앱 비밀번호",
   "sender_name": "이화픽"
 }
 ```
